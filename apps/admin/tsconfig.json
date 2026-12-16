@@ -21,7 +21,9 @@
       "@promo/validations": ["../../packages/validations/src/index.ts"],
       "@promo/supabase": ["../../packages/supabase/src/index.ts"],
       "@promo/supabase/server": ["../../packages/supabase/src/server.ts"],
+      "@promo/supabase/admin": ["../../packages/supabase/src/admin.ts"],
       "@promo/supabase/proxy": ["../../packages/supabase/src/proxy-guard.ts"],
+      "@promo/supabase/security": ["../../packages/supabase/src/security.ts"],
       "@promo/shared-ui": ["../../packages/shared-ui/src/index.ts"]
     }
   },
