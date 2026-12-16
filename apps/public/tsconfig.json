@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "target": "ES2017",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "allowJs": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "incremental": true,
+    "plugins": [{ "name": "next" }],
+    "paths": {
+      "@/*": ["./src/*"],
+      "@promo/shared-types": ["../../packages/shared-types/src/index.ts"],
+      "@promo/shared-types/preview-data": ["../../packages/shared-types/src/preview-data.ts"],
+      "@promo/validations": ["../../packages/validations/src/index.ts"],
+      "@promo/supabase": ["../../packages/supabase/src/index.ts"],
+      "@promo/supabase/server": ["../../packages/supabase/src/server.ts"],
+      "@promo/supabase/proxy": ["../../packages/supabase/src/proxy-guard.ts"],
+      "@promo/shared-ui": ["../../packages/shared-ui/src/index.ts"]
+    }
+  },
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts",
+    ".next/dev/types/**/*.ts"
+  ],
+  "exclude": ["node_modules"]
+}

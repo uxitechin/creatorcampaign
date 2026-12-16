@@ -1,0 +1,106 @@
+@import "tailwindcss";
+@source "../../../../packages/shared-ui/src";
+@import "../../../../packages/shared-ui/src/buttons.css";
+
+:root {
+  --clay-bg: #f6efe9;
+  --clay-surface: #fffaf6;
+  --clay-ink: #1f1a17;
+  --clay-muted: #665951;
+  --clay-coral: #ff6b4a;
+  --clay-peach: #ffe6d9;
+}
+
+@layer base {
+  body {
+    background-color: var(--clay-bg);
+    color: var(--clay-ink);
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    min-height: 100vh;
+  }
+}
+
+.clay-panel {
+  background: linear-gradient(145deg, #fffdfb, #f7ede5);
+  border-radius: 24px;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    10px 10px 26px rgba(176, 146, 126, 0.16),
+    -8px -8px 20px rgba(255, 255, 255, 0.92),
+    inset 1px 1px 4px rgba(255, 255, 255, 0.8);
+}
+
+.clay-card {
+  background: linear-gradient(145deg, #fffdfb, #f9f0e8);
+  border-radius: 20px;
+  border: 1.5px solid rgba(255, 255, 255, 0.88);
+  box-shadow:
+    6px 6px 16px rgba(176, 146, 126, 0.14),
+    -5px -5px 14px rgba(255, 255, 255, 0.9),
+    inset 1px 1px 3px rgba(255, 255, 255, 0.75);
+}
+
+.clay-inset {
+  background: #f1e6dd;
+  border-radius: 14px;
+  box-shadow:
+    inset 3px 3px 8px rgba(180, 148, 128, 0.2),
+    inset -3px -3px 8px rgba(255, 255, 255, 0.85);
+}
+
+.clay-input {
+  background: #f3e9e1;
+  border: 1px solid rgba(214, 190, 173, 0.45);
+  border-radius: 14px;
+  color: #1f1a17;
+  box-shadow:
+    inset 2px 2px 6px rgba(180, 148, 128, 0.18),
+    inset -2px -2px 6px rgba(255, 255, 255, 0.85);
+}
+
+.clay-input:focus {
+  outline: none;
+  border-color: #ff6b4a;
+  box-shadow:
+    0 0 0 3px rgba(255, 107, 74, 0.18),
+    inset 2px 2px 6px rgba(180, 148, 128, 0.15);
+}
+
+.clay-btn-primary {
+  background: linear-gradient(145deg, #ff7d45, #f05330);
+  color: #ffffff;
+  font-weight: 700;
+  border-radius: 14px;
+  box-shadow:
+    0 8px 18px rgba(240, 83, 48, 0.25),
+    inset 1px 1px 3px rgba(255, 255, 255, 0.35);
+  transition: transform 160ms ease, filter 160ms ease;
+}
+
+.clay-btn-primary:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.04);
+}
+
+.clay-btn-secondary {
+  background: linear-gradient(145deg, #ffffff, #f3e8df);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  color: #2c2420;
+  font-weight: 700;
+  border-radius: 14px;
+  box-shadow:
+    4px 4px 12px rgba(176, 146, 126, 0.15),
+    -3px -3px 10px rgba(255, 255, 255, 0.9);
+  transition: transform 160ms ease;
+}
+
+.clay-btn-secondary:hover {
+  transform: translateY(-1px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .clay-btn-primary:hover,
+  .clay-btn-secondary:hover {
+    transform: none;
+  }
+}

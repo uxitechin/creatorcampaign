@@ -1,0 +1,472 @@
+'use client';
+
+import React, { Suspense, useState } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import { ownerLoginSchema, ownerRegisterSchema } from '@promo/validations';
+import { createBrowserSupabaseClient, isSupabaseConfigured } from '@promo/supabase';
+import { BrandMark, DisconnectedNoticeModal } from '@promo/shared-ui';
+import { Lock, Mail, User, Building2, Phone, MapPin, ArrowRight, Eye } from 'lucide-react';
+import { toast } from 'sonner';
+
+type LoginValues = z.infer<typeof ownerLoginSchema>;
+type RegisterValues = z.infer<typeof ownerRegisterSchema>;
+
+function getSafeNextPath(rawNext: string | null): string {
+  if (!rawNext || !rawNext.startsWith('/') || rawNext.startsWith('//')) {
+    return '/dashboard';
+  }
+  return rawNext;
+}
+
+function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const nextPath = getSafeNextPath(searchParams.get('next'));
+  const authErrorParam = searchParams.get('error');
+
+  const [noticeOpen, setNoticeOpen] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(
+    authErrorParam === 'unauthorized'
+      ? 'This account does not have active Business Owner access.'
+      : null
+  );
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [recoveryEmail, setRecoveryEmail] = useState('');
+  const [recoverySending, setRecoverySending] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const supabaseConnected = isSupabaseConfigured();
+
+  const loginForm = useForm<LoginValues>({
+    resolver: zodResolver(ownerLoginSchema),
+    defaultValues: { email: '', password: '' },
+  });
+
+  const registerForm = useForm<RegisterValues>({
+    resolver: zodResolver(ownerRegisterSchema),
+    defaultValues: {
+      fullName: '',
+      businessName: '',
+      businessType: 'BRAND',
+      email: '',
+      phone: '',
+      city: '',
+      password: '',
+    },
+  });
+
+  const handleDisconnectedAttempt = (action: string) => {
+    if (!supabaseConnected) {
+      setNoticeOpen(true);
+      toast.info(`${action} requires Supabase credentials.`);
+      return true;
+    }
+    return false;
+  };
+
+  const onLoginSubmit = async (values: LoginValues) => {
+    if (handleDisconnectedAttempt('Owner Login')) return;
+
+    const supabase = createBrowserSupabaseClient();
+    if (!supabase) {
+      setNoticeOpen(true);
+      return;
+    }
+
+    setLoading(true);
+    setServerError(null);
+
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: values.email.trim(),
+        password: values.password,
+      });
+
+      if (error) {
+        setServerError('Invalid email or password.');
+        toast.error('Invalid email or password.');
+        return;
+      }
+
+      // Server-side OWNER role verification
+      const verifyRes = await fetch('/api/profile', { cache: 'no-store' });
+      if (!verifyRes.ok) {
+        await supabase.auth.signOut();
+        setServerError('Account is deactivated or lacks Business Owner authorization.');
+        toast.error('Account is not authorized for the Business Owner portal.');
+        return;
+      }
+
+      toast.success('Signed in to Business Owner portal.');
+      router.push(nextPath);
+      router.refresh();
+    } catch {
+      setServerError('Network error while signing in. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const onRegisterSubmit = async (values: RegisterValues) => {
+    if (handleDisconnectedAttempt('Business Owner Registration')) return;
+
+    const supabase = createBrowserSupabaseClient();
+    if (!supabase) {
+      setNoticeOpen(true);
+      return;
+    }
+
+    setLoading(true);
+    setServerError(null);
+
+    try {
+      const { data: settingsRow } = await supabase
+        .from('platform_settings')
+        .select('allow_owner_registration')
+        .eq('id', 'global_settings')
+        .maybeSingle();
+
+      if (settingsRow && settingsRow.allow_owner_registration === false) {
+        setServerError('Self-registration is currently disabled. Contact an administrator to be invited.');
+        toast.error('Owner registration is currently invite-only.');
+        return;
+      }
+
+      const { data, error } = await supabase.auth.signUp({
+        email: values.email.trim(),
+        password: values.password,
+        options: {
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=/dashboard`,
+          data: {
+            full_name: values.fullName.trim(),
+            business_name: values.businessName.trim(),
+            business_type: values.businessType,
+            phone: values.phone.trim(),
+            city: values.city.trim(),
+          },
+        },
+      });
+
+      if (error) {
+        setServerError(error.message);
+        toast.error(error.message);
+        return;
+      }
+
+      if (data.session) {
+        toast.success('Business Owner account created! Loading your dashboard...');
+        router.push('/dashboard');
+        router.refresh();
+      } else {
+        toast.success('Verification email sent! Please confirm your email to sign in.');
+      }
+    } catch {
+      setServerError('Could not complete registration.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSendRecovery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!recoveryEmail.trim()) {
+      toast.error('Enter your registered email address.');
+      return;
+    }
+    const supabase = createBrowserSupabaseClient();
+    if (!supabase) return;
+    setRecoverySending(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(recoveryEmail.trim(), {
+        redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
+      });
+      if (error) {
+        toast.error(error.message);
+      } else {
+        toast.success('If an account exists for this email, a reset link has been sent.');
+        setForgotOpen(false);
+      }
+    } finally {
+      setRecoverySending(false);
+    }
+  };
+
+  return (
+    <div className="flex min-h-[calc(100vh-3rem)] items-center justify-center px-4 py-10">
+      <div className="clay-panel w-full max-w-md p-7 sm:p-9">
+        <div className="text-center">
+          <div className="mx-auto flex justify-center">
+            <BrandMark size="lg" tone="orange" />
+          </div>
+          <span className="mt-4 inline-block rounded-full bg-[#FFE6D9] px-3 py-1 text-[11px] font-extrabold text-[#C93B1B]">
+            CREATORS CAMPAIGN · Business Owner
+          </span>
+          <h1 className="mt-2.5 text-2xl font-extrabold text-[#1F1A17]">
+            {mode === 'login' ? 'Business Owner Sign In' : 'Create Business Owner Account'}
+          </h1>
+          <p className="mt-1.5 text-xs text-[#665951]">
+            {mode === 'login'
+              ? 'Manage promotional campaigns and review creator applications.'
+              : 'Register your brand or agency to publish promotional campaigns.'}
+          </p>
+        </div>
+
+        {serverError ? (
+          <div role="alert" className="mt-5 rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs font-bold text-rose-700">
+            {serverError}
+          </div>
+        ) : null}
+
+        {mode === 'login' ? (
+          forgotOpen ? (
+            <form onSubmit={handleSendRecovery} className="mt-7 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-[#433A34] mb-1.5">
+                  Account Email for Password Reset
+                </label>
+                <input
+                  type="email"
+                  value={recoveryEmail}
+                  onChange={(e) => setRecoveryEmail(e.target.value)}
+                  placeholder="owner@company.com"
+                  className="clay-input w-full px-4 py-2.5 text-xs font-semibold"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={recoverySending}
+                className="clay-btn-primary w-full py-3 text-xs font-bold disabled:opacity-60"
+              >
+                {recoverySending ? 'Sending Reset Link...' : 'Send Recovery Email'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setForgotOpen(false)}
+                className="clay-btn-secondary w-full py-2.5 text-xs font-bold"
+              >
+                Back to Sign In
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={loginForm.handleSubmit(onLoginSubmit)} className="mt-7 space-y-4" noValidate>
+              <div>
+                <label htmlFor="owner-email" className="block text-xs font-bold text-[#433A34] mb-1.5">
+                  Work Email
+                </label>
+                <div className="relative">
+                  <Mail className="absolute left-3.5 top-3 h-4 w-4 text-[#847267]" />
+                  <input
+                    id="owner-email"
+                    type="email"
+                    {...loginForm.register('email')}
+                    placeholder="owner@company.com"
+                    className="clay-input w-full pl-10 pr-4 py-2.5 text-sm sm:text-xs font-semibold"
+                  />
+                </div>
+                {loginForm.formState.errors.email ? (
+                  <p className="mt-1 text-[11px] font-bold text-rose-700">{loginForm.formState.errors.email.message}</p>
+                ) : null}
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor="owner-password" className="block text-xs font-bold text-[#433A34]">
+                    Password
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setForgotOpen(true)}
+                    className="text-[11px] font-bold text-[#D94524] hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+                <div className="relative">
+                  <Lock className="absolute left-3.5 top-3 h-4 w-4 text-[#847267]" />
+                  <input
+                    id="owner-password"
+                    type="password"
+                    {...loginForm.register('password')}
+                    placeholder="••••••••"
+                    className="clay-input w-full pl-10 pr-4 py-2.5 text-sm sm:text-xs font-semibold"
+                  />
+                </div>
+                {loginForm.formState.errors.password ? (
+                  <p className="mt-1 text-[11px] font-bold text-rose-700">{loginForm.formState.errors.password.message}</p>
+                ) : null}
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="clay-btn-primary mt-2 flex w-full items-center justify-center gap-2 py-3 text-xs font-bold disabled:opacity-60"
+              >
+                {loading ? 'Signing In...' : 'Sign In to Owner Portal'} <ArrowRight className="h-4 w-4" />
+              </button>
+            </form>
+          )
+        ) : (
+          <form onSubmit={registerForm.handleSubmit(onRegisterSubmit)} className="mt-7 space-y-3.5" noValidate>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#433A34] mb-1">Full Name</label>
+                <div className="relative">
+                  <User className="absolute left-3 top-2.5 h-4 w-4 text-[#847267]" />
+                  <input
+                    type="text"
+                    {...registerForm.register('fullName')}
+                    placeholder="Aarav Kulkarni"
+                    className="clay-input w-full pl-9 pr-3 py-2 text-xs font-semibold"
+                  />
+                </div>
+                {registerForm.formState.errors.fullName ? (
+                  <p className="mt-1 text-[11px] font-bold text-rose-700">{registerForm.formState.errors.fullName.message}</p>
+                ) : null}
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#433A34] mb-1">Business Name</label>
+                <div className="relative">
+                  <Building2 className="absolute left-3 top-2.5 h-4 w-4 text-[#847267]" />
+                  <input
+                    type="text"
+                    {...registerForm.register('businessName')}
+                    placeholder="Velvet Brew"
+                    className="clay-input w-full pl-9 pr-3 py-2 text-xs font-semibold"
+                  />
+                </div>
+                {registerForm.formState.errors.businessName ? (
+                  <p className="mt-1 text-[11px] font-bold text-rose-700">{registerForm.formState.errors.businessName.message}</p>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#433A34] mb-1">Business Type</label>
+                <select {...registerForm.register('businessType')} className="clay-input w-full px-3 py-2 text-xs font-semibold">
+                  <option value="BRAND">Brand / Business</option>
+                  <option value="AGENCY">Marketing Agency</option>
+                  <option value="COORDINATOR">Campaign Coordinator</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#433A34] mb-1">City</label>
+                <div className="relative">
+                  <MapPin className="absolute left-3 top-2.5 h-4 w-4 text-[#847267]" />
+                  <input
+                    type="text"
+                    {...registerForm.register('city')}
+                    placeholder="Hyderabad"
+                    className="clay-input w-full pl-9 pr-3 py-2 text-xs font-semibold"
+                  />
+                </div>
+                {registerForm.formState.errors.city ? (
+                  <p className="mt-1 text-[11px] font-bold text-rose-700">{registerForm.formState.errors.city.message}</p>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#433A34] mb-1">Work Email</label>
+                <input
+                  type="email"
+                  {...registerForm.register('email')}
+                  placeholder="name@brand.in"
+                  className="clay-input w-full px-3 py-2 text-xs font-semibold"
+                />
+                {registerForm.formState.errors.email ? (
+                  <p className="mt-1 text-[11px] font-bold text-rose-700">{registerForm.formState.errors.email.message}</p>
+                ) : null}
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#433A34] mb-1">Phone</label>
+                <div className="relative">
+                  <Phone className="absolute left-3 top-2.5 h-4 w-4 text-[#847267]" />
+                  <input
+                    type="tel"
+                    {...registerForm.register('phone')}
+                    placeholder="+91 98490 11223"
+                    className="clay-input w-full pl-9 pr-3 py-2 text-xs font-semibold"
+                  />
+                </div>
+                {registerForm.formState.errors.phone ? (
+                  <p className="mt-1 text-[11px] font-bold text-rose-700">{registerForm.formState.errors.phone.message}</p>
+                ) : null}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#433A34] mb-1">Password</label>
+              <input
+                type="password"
+                {...registerForm.register('password')}
+                placeholder="Min 8 characters"
+                className="clay-input w-full px-3 py-2 text-xs font-semibold"
+              />
+              {registerForm.formState.errors.password ? (
+                <p className="mt-1 text-[11px] font-bold text-rose-700">{registerForm.formState.errors.password.message}</p>
+              ) : null}
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="clay-btn-primary mt-2 flex w-full items-center justify-center gap-2 py-3 text-xs font-bold disabled:opacity-60"
+            >
+              {loading ? 'Creating Account...' : 'Register Business Account'} <ArrowRight className="h-4 w-4" />
+            </button>
+          </form>
+        )}
+
+        {!supabaseConnected ? (
+          <div className="mt-5 border-t border-[#E7D9CD] pt-4">
+            <Link
+              href="/dashboard"
+              className="clay-btn-secondary flex w-full items-center justify-center gap-2 py-2.5 text-xs font-bold text-[#C93B1B]"
+            >
+              <Eye className="h-3.5 w-3.5" /> Inspect Owner Dashboard (UI Preview)
+            </Link>
+          </div>
+        ) : null}
+
+        <div className="mt-5 text-center text-xs text-[#665951]">
+          {mode === 'login' ? (
+            <>
+              New business owner?{' '}
+              <Link href="/owner/register" className="font-bold text-[#D94524] hover:underline">
+                Create Account
+              </Link>
+            </>
+          ) : (
+            <>
+              Already registered?{' '}
+              <Link href="/owner/login" className="font-bold text-[#D94524] hover:underline">
+                Sign In
+              </Link>
+            </>
+          )}
+        </div>
+      </div>
+
+      <DisconnectedNoticeModal
+        open={noticeOpen}
+        onClose={() => setNoticeOpen(false)}
+        actionLabel={mode === 'login' ? 'Owner Sign In' : 'Owner Registration'}
+        variant="clay"
+      />
+    </div>
+  );
+}
+
+export function OwnerAuthForm({ mode }: { mode: 'login' | 'register' }) {
+  return (
+    <Suspense fallback={<div className="p-10 text-center text-xs text-[#665951]">Loading sign in...</div>}>
+      <OwnerAuthFormInner mode={mode} />
+    </Suspense>
+  );
+}

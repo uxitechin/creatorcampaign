@@ -1,0 +1,389 @@
+@property --cs-explore-angle {
+  syntax: '<angle>';
+  initial-value: 120deg;
+  inherits: false;
+}
+
+@keyframes cs-explore-spin {
+  from {
+    --cs-explore-angle: 0deg;
+  }
+  to {
+    --cs-explore-angle: 360deg;
+  }
+}
+
+/* Shared accessible base behavior across all three button systems */
+.cs-action-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 48px;
+  cursor: pointer;
+  user-select: none;
+  text-decoration: none;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.cs-action-btn:focus-visible {
+  outline: 2.5px solid #ff6b4a;
+  outline-offset: 3px;
+}
+
+.cs-action-btn[aria-disabled='true'],
+.cs-action-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* ==========================================================================
+   1. LIGHT-ORANGE CLAYMORPHISM + MELTY ICE LEGO PRESS BUTTON
+   ========================================================================== */
+.cs-btn-interested {
+  margin-top: 8px;
+  margin-bottom: 8px;
+  border-radius: 16px;
+  background: linear-gradient(165deg, #ffa882 0%, #ff8354 56%, #f26332 100%);
+  color: #ffffff;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  text-align: center;
+  text-shadow: 0 1px 2px rgba(162, 42, 12, 0.42);
+  border: 1.5px solid rgba(255, 246, 240, 0.72);
+  transform: translateY(0);
+  box-shadow:
+    0 7px 0 #c44518,
+    0 14px 24px rgba(214, 92, 46, 0.28),
+    -4px -4px 12px rgba(255, 255, 255, 0.8),
+    inset 2px 3px 6px rgba(255, 255, 255, 0.56),
+    inset -2px -4px 7px rgba(176, 52, 14, 0.26);
+  transition:
+    transform 115ms cubic-bezier(0.25, 0.8, 0.4, 1),
+    box-shadow 115ms cubic-bezier(0.25, 0.8, 0.4, 1),
+    filter 115ms ease;
+}
+
+.cs-lego-studs {
+  position: absolute;
+  bottom: calc(100% - 1px);
+  left: 0;
+  right: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8%;
+  padding: 0 12%;
+  pointer-events: none;
+}
+
+.cs-lego-stud {
+  display: block;
+  height: 7px;
+  border-top-left-radius: 7px;
+  border-top-right-radius: 7px;
+  background: linear-gradient(180deg, #f7fcff 0%, #daf2ff 46%, #ffa680 82%, #ff8556 100%);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  border-bottom: none;
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.85),
+    0 -2px 4px rgba(190, 226, 245, 0.35);
+}
+
+@media (min-width: 640px) {
+  .cs-lego-stud {
+    height: 8px;
+  }
+}
+
+.cs-lego-ice-cap {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.cs-lego-ice-svg {
+  display: block;
+  width: 100%;
+  height: 15px;
+  filter: drop-shadow(0 2px 2px rgba(168, 52, 14, 0.22));
+}
+
+.cs-btn-interested:hover:not([aria-disabled='true']):not(:disabled) {
+  transform: translateY(-2px);
+  filter: brightness(1.03);
+  box-shadow:
+    0 9px 0 #c44518,
+    0 18px 28px rgba(214, 92, 46, 0.34),
+    -4px -4px 12px rgba(255, 255, 255, 0.88),
+    inset 2px 3px 6px rgba(255, 255, 255, 0.64),
+    inset -2px -4px 7px rgba(176, 52, 14, 0.24);
+}
+
+.cs-btn-interested:active:not([aria-disabled='true']):not(:disabled) {
+  transform: translateY(5px);
+  filter: brightness(0.98);
+  box-shadow:
+    0 2px 0 #c44518,
+    0 5px 10px rgba(214, 92, 46, 0.2),
+    inset 1px 2px 4px rgba(255, 255, 255, 0.35),
+    inset -1px -2px 4px rgba(176, 52, 14, 0.28);
+}
+
+.cs-btn-interested[data-completed='true'] {
+  background: linear-gradient(165deg, #34d399 0%, #10b981 58%, #059669 100%);
+  border-color: rgba(236, 253, 245, 0.78);
+  box-shadow:
+    0 6px 0 #047857,
+    0 12px 20px rgba(16, 185, 129, 0.26),
+    inset 2px 3px 6px rgba(255, 255, 255, 0.45);
+}
+
+.cs-btn-interested[data-completed='true'] .cs-lego-stud {
+  background: linear-gradient(180deg, #f7fcff 0%, #d1fae5 52%, #10b981 100%);
+}
+
+/* ==========================================================================
+   2. BLACK GLOSSY ANIMATED PILL (OwnerActionButton)
+   ========================================================================== */
+.cs-btn-owner-action {
+  overflow: hidden;
+  border-radius: 9999px;
+  color: #ffffff;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  border: 1.5px solid transparent;
+  background-image:
+    linear-gradient(180deg, #322c29 0%, #161311 48%, #211b18 100%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.72) 0%, rgba(158, 142, 132, 0.32) 48%, rgba(255, 225, 207, 0.72) 100%);
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.42),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.68),
+    0 10px 22px rgba(31, 26, 23, 0.2);
+  transition:
+    transform 170ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms ease,
+    filter 180ms ease;
+}
+
+.cs-btn-owner-action::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 18%,
+    rgba(255, 245, 238, 0.08) 38%,
+    rgba(255, 255, 255, 0.36) 50%,
+    rgba(255, 205, 178, 0.14) 62%,
+    transparent 82%
+  );
+  transform: translateX(-140%) skewX(-20deg);
+  transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cs-btn-owner-action:hover:not([aria-disabled='true']):not(:disabled) {
+  transform: translateY(-1.5px);
+  background-image:
+    linear-gradient(180deg, #3a322e 0%, #191513 48%, #27201c 100%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.92) 0%, rgba(255, 198, 170, 0.56) 50%, rgba(255, 255, 255, 0.88) 100%);
+  box-shadow:
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.55),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.7),
+    0 14px 26px rgba(31, 26, 23, 0.28);
+}
+
+.cs-btn-owner-action:hover:not([aria-disabled='true']):not(:disabled)::after {
+  transform: translateX(150%) skewX(-20deg);
+}
+
+.cs-btn-owner-action:active:not([aria-disabled='true']):not(:disabled) {
+  transform: translateY(1.5px) scale(0.985);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.28),
+    0 5px 12px rgba(31, 26, 23, 0.18);
+}
+
+.cs-owner-orb {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  height: 1.75rem;
+  width: 1.75rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 32% 28%, #3c3430, #161311 72%);
+  border: 1.5px solid rgba(255, 236, 224, 0.65);
+  box-shadow:
+    0 0 0 1.5px rgba(255, 107, 74, 0.32),
+    inset 0 1px 2px rgba(255, 255, 255, 0.28);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease, box-shadow 220ms ease;
+}
+
+.cs-btn-owner-action:hover:not([aria-disabled='true']):not(:disabled) .cs-owner-orb {
+  transform: translateX(2px) scale(1.06);
+  border-color: #ffffff;
+  box-shadow:
+    0 0 0 2px rgba(255, 107, 74, 0.55),
+    inset 0 1px 2px rgba(255, 255, 255, 0.4);
+}
+
+/* ==========================================================================
+   3. ANIMATED GRADIENT BORDER BUTTON (GradientExploreButton)
+   ========================================================================== */
+.cs-btn-gradient-explore {
+  padding: 2px;
+  border-radius: 9999px;
+  background: conic-gradient(
+    from var(--cs-explore-angle),
+    #ff6b4a 0deg,
+    #ffb045 60deg,
+    rgba(255, 176, 69, 0.2) 125deg,
+    rgba(46, 35, 30, 0.92) 185deg,
+    #e84d2b 245deg,
+    #ff9460 305deg,
+    #ff6b4a 360deg
+  );
+  animation: cs-explore-spin 6s linear infinite;
+  box-shadow: 0 10px 24px rgba(232, 77, 43, 0.2);
+  transition:
+    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms ease,
+    filter 220ms ease;
+}
+
+.cs-btn-gradient-explore-inner {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+  display: inline-flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #251a16 0%, #18120f 55%, #2b1d17 100%);
+  color: #ffffff;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  box-shadow: inset 0 1px 1px rgba(255, 214, 190, 0.22);
+}
+
+.cs-btn-gradient-explore-inner::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    rgba(255, 107, 74, 0.22) 0%,
+    transparent 38%,
+    rgba(255, 176, 69, 0.2) 72%,
+    transparent 100%
+  );
+  opacity: 0.72;
+  transition: opacity 220ms ease;
+}
+
+.cs-btn-gradient-explore:hover:not([aria-disabled='true']):not(:disabled) {
+  transform: scale(1.025);
+  animation-duration: 3s;
+  filter: brightness(1.08);
+  box-shadow:
+    0 14px 30px rgba(232, 77, 43, 0.34),
+    0 0 20px rgba(255, 176, 69, 0.28);
+}
+
+.cs-btn-gradient-explore:hover:not([aria-disabled='true']):not(:disabled) .cs-btn-gradient-explore-inner::before {
+  opacity: 1;
+}
+
+.cs-btn-gradient-explore:active:not([aria-disabled='true']):not(:disabled) {
+  transform: scale(0.975);
+  box-shadow: 0 6px 14px rgba(232, 77, 43, 0.22);
+}
+
+/* ==========================================================================
+   4. MINIMALIST WHITE PILL WITH LUMINOUS ORANGE HALO (Explore Campaigns Hero CTA)
+   ========================================================================== */
+.cs-btn-explore-glow {
+  border-radius: 9999px;
+  border: none;
+  background: #ffffff;
+  color: #25211e;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  box-shadow:
+    0 6px 18px rgba(176, 146, 126, 0.18),
+    0 2px 6px rgba(37, 33, 30, 0.08);
+  transition:
+    box-shadow 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cs-btn-explore-glow:hover:not([aria-disabled='true']):not(:disabled) {
+  background: #ffffff;
+  box-shadow:
+    0 0 12px rgba(255, 119, 61, 0.65),
+    0 0 28px rgba(241, 90, 36, 0.5),
+    0 0 54px rgba(241, 90, 36, 0.4),
+    0 6px 16px rgba(37, 33, 30, 0.08);
+}
+
+.cs-btn-explore-glow:active:not([aria-disabled='true']):not(:disabled) {
+  background: #ffffff;
+  transform: scale(0.975);
+  box-shadow:
+    0 0 16px rgba(255, 119, 61, 0.78),
+    0 0 36px rgba(241, 90, 36, 0.62),
+    0 0 66px rgba(241, 90, 36, 0.48),
+    0 4px 10px rgba(37, 33, 30, 0.1);
+}
+
+.cs-btn-explore-glow:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 3px #f15a24,
+    0 0 24px rgba(255, 119, 61, 0.55),
+    0 0 46px rgba(241, 90, 36, 0.4);
+}
+
+/* Reduced motion accessibility */
+@media (prefers-reduced-motion: reduce) {
+  .cs-btn-gradient-explore {
+    animation: none;
+  }
+  .cs-btn-interested,
+  .cs-btn-interested:hover:not([aria-disabled='true']):not(:disabled),
+  .cs-btn-interested:active:not([aria-disabled='true']):not(:disabled),
+  .cs-btn-owner-action,
+  .cs-btn-owner-action:hover:not([aria-disabled='true']):not(:disabled),
+  .cs-btn-owner-action:active:not([aria-disabled='true']):not(:disabled),
+  .cs-btn-owner-action .cs-owner-orb,
+  .cs-btn-owner-action:hover:not([aria-disabled='true']):not(:disabled) .cs-owner-orb,
+  .cs-btn-gradient-explore,
+  .cs-btn-gradient-explore:hover:not([aria-disabled='true']):not(:disabled),
+  .cs-btn-gradient-explore:active:not([aria-disabled='true']):not(:disabled),
+  .cs-btn-explore-glow,
+  .cs-btn-explore-glow:hover:not([aria-disabled='true']):not(:disabled),
+  .cs-btn-explore-glow:active:not([aria-disabled='true']):not(:disabled) {
+    transform: none;
+    transition: none;
+  }
+  .cs-btn-owner-action::after {
+    display: none;
+  }
+}

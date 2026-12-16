@@ -1,0 +1,325 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import type { InfluencerApplication } from '@promo/shared-types';
+import { isSupabaseConfigured } from '@promo/supabase';
+import {
+  DisconnectedNoticeModal,
+  OwnerActionButton,
+  formatCompactNumber,
+  formatCurrency,
+} from '@promo/shared-ui';
+import { Eye, CheckCircle2, XCircle, ExternalLink, X, Phone, Mail } from 'lucide-react';
+import { toast } from 'sonner';
+
+export function InterestedInfluencersClient({
+  initialApplications,
+}: {
+  initialApplications: InfluencerApplication[];
+}) {
+  const router = useRouter();
+  const [statusOverrides, setStatusOverrides] = useState<
+    Record<string, InfluencerApplication['status']>
+  >({});
+  const [selectedApp, setSelectedApp] = useState<InfluencerApplication | null>(null);
+  const [noticeAction, setNoticeAction] = useState<string | null>(null);
+  const [submittingId, setSubmittingId] = useState<string | null>(null);
+  const supabaseConnected = isSupabaseConfigured();
+
+  const applications = useMemo(
+    () =>
+      initialApplications.map((item) => ({
+        ...item,
+        status: statusOverrides[item.id] ?? item.status,
+      })),
+    [initialApplications, statusOverrides]
+  );
+
+  const handleDecision = async (action: 'ACCEPTED' | 'REJECTED', app: InfluencerApplication) => {
+    const label = action === 'ACCEPTED' ? 'Accept' : 'Reject';
+    if (!supabaseConnected) {
+      setNoticeAction(`${label} application from ${app.fullName}`);
+      toast.info('Status updates require live Supabase backend.');
+      return;
+    }
+
+    setSubmittingId(app.id);
+    try {
+      const res = await fetch(`/api/applications/${app.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: action }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        toast.error(data.error || 'Could not update application status.');
+      } else {
+        toast.success(`Application ${label.toLowerCase()}ed.`);
+        setStatusOverrides((prev) => ({ ...prev, [app.id]: action }));
+        if (selectedApp?.id === app.id) {
+          setSelectedApp((prev) => (prev ? { ...prev, status: action } : null));
+        }
+        router.refresh();
+      }
+    } catch {
+      toast.error('Network error while updating application.');
+    } finally {
+      setSubmittingId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="clay-panel p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-extrabold text-[#1F1A17]">Interested Influencers</h1>
+          <p className="mt-1 text-xs text-[#665951]">
+            Review applications submitted for your campaigns. Accepted applications appear in Selected Influencers.
+          </p>
+        </div>
+        <OwnerActionButton
+          href="/influencers/selected"
+          icon={<CheckCircle2 className="h-3.5 w-3.5 text-white" />}
+          size="sm"
+          className="w-full sm:w-auto shrink-0"
+        >
+          Selected Influencers
+        </OwnerActionButton>
+      </div>
+
+      {applications.length === 0 ? (
+        <div className="clay-card p-12 text-center text-xs font-semibold text-[#665951]">
+          No influencer applications received yet for your campaigns.
+        </div>
+      ) : (
+        <>
+          {/* Mobile Card View (360px - 767px) */}
+          <div className="space-y-4 md:hidden">
+            {applications.map((app) => (
+              <div key={app.id} className="clay-card p-5 space-y-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-base font-extrabold text-[#1F1A17]">{app.fullName}</div>
+                    <div className="text-xs font-semibold text-[#665951]">{app.campaignTitle}</div>
+                    <div className="text-[11px] font-bold text-[#D94524]">{app.location}</div>
+                  </div>
+                  <span className="rounded-full bg-[#FFE6D9] px-2.5 py-1 text-[10px] font-extrabold text-[#C93B1B]">
+                    {app.status}
+                  </span>
+                </div>
+
+                <div className="clay-inset grid grid-cols-2 gap-3 p-3 text-xs">
+                  <div>
+                    <span className="text-[10px] font-semibold text-[#665951] block">IG / YT Reach</span>
+                    <strong className="text-[#1F1A17]">
+                      {formatCompactNumber(app.instagramFollowers)} / {formatCompactNumber(app.youtubeSubscribers)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-semibold text-[#665951] block">Expected Fee</span>
+                    <strong className="text-[#0A7D53]">{formatCurrency(app.expectedCharges ?? app.campaignBudget)}</strong>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedApp(app)}
+                    className="clay-btn-secondary flex-1 inline-flex items-center justify-center gap-1 py-2.5 text-xs font-bold"
+                  >
+                    <Eye className="h-3.5 w-3.5" /> Details
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submittingId === app.id}
+                    onClick={() => handleDecision('ACCEPTED', app)}
+                    className="flex-1 rounded-xl bg-[#E5F9F1] border border-[#A7F3D0] py-2.5 text-xs font-extrabold text-[#0A7D53] disabled:opacity-50"
+                  >
+                    Accept
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submittingId === app.id}
+                    onClick={() => handleDecision('REJECTED', app)}
+                    className="flex-1 rounded-xl bg-rose-50 border border-rose-200 py-2.5 text-xs font-extrabold text-rose-700 disabled:opacity-50"
+                  >
+                    Reject
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop Table View */}
+          <div className="hidden md:block clay-panel overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#E7D9CD] bg-[#FAF2EA] text-[#544942]">
+                    <th className="py-3.5 px-4 font-extrabold">Influencer &amp; Contact</th>
+                    <th className="py-3.5 px-4 font-extrabold">Instagram</th>
+                    <th className="py-3.5 px-4 font-extrabold">YouTube</th>
+                    <th className="py-3.5 px-4 font-extrabold">Charges &amp; Budget</th>
+                    <th className="py-3.5 px-4 font-extrabold">Availability</th>
+                    <th className="py-3.5 px-4 font-extrabold">Status</th>
+                    <th className="py-3.5 px-4 font-extrabold text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFE3D8]">
+                  {applications.map((app) => (
+                    <tr key={app.id} className="hover:bg-white/50">
+                      <td className="py-3.5 px-4">
+                        <div className="font-extrabold text-[#1F1A17]">{app.fullName}</div>
+                        <div className="text-[11px] font-semibold text-[#665951]">{app.location} · {app.campaignTitle}</div>
+                        <div className="text-[10px] text-[#75665D]">{app.mobileNumber} · {app.email}</div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        {app.instagramUrl ? (
+                          <div>
+                            <a href={app.instagramUrl} target="_blank" rel="noreferrer" className="text-[#D94524] hover:underline inline-flex items-center gap-1 font-bold">
+                              Profile <ExternalLink className="h-3 w-3" />
+                            </a>
+                            <div className="text-[11px] text-[#544942]">{formatCompactNumber(app.instagramFollowers)} followers</div>
+                          </div>
+                        ) : (
+                          <span className="text-[#847267]">—</span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        {app.youtubeUrl ? (
+                          <div>
+                            <a href={app.youtubeUrl} target="_blank" rel="noreferrer" className="text-[#D94524] hover:underline inline-flex items-center gap-1 font-bold">
+                              Channel <ExternalLink className="h-3 w-3" />
+                            </a>
+                            <div className="text-[11px] text-[#544942]">{formatCompactNumber(app.youtubeSubscribers)} subs</div>
+                          </div>
+                        ) : (
+                          <span className="text-[#847267]">—</span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="font-extrabold text-[#0A7D53]">
+                          {formatCurrency(app.expectedCharges ?? app.campaignBudget)}
+                        </div>
+                        <div className="text-[10px] font-semibold text-[#665951]">
+                          {app.budgetAccepted ? 'Budget Accepted' : 'Proposed'}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 max-w-[180px]">
+                        <div className="font-semibold text-[#1F1A17] truncate">{app.availability}</div>
+                        <div className="text-[10px] text-[#665951] truncate">{app.additionalNotes}</div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <span className="rounded-full bg-[#FFE6D9] px-2.5 py-0.5 text-[10px] font-extrabold text-[#C93B1B]">
+                          {app.status}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedApp(app)}
+                            className="clay-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold"
+                          >
+                            <Eye className="h-3.5 w-3.5" /> View Details
+                          </button>
+                          <button
+                            type="button"
+                            disabled={submittingId === app.id}
+                            onClick={() => handleDecision('ACCEPTED', app)}
+                            className="rounded-xl bg-[#E5F9F1] border border-[#A7F3D0] px-2.5 py-1.5 text-[11px] font-extrabold text-[#0A7D53] hover:bg-[#D1FAE5] disabled:opacity-50"
+                          >
+                            Accept
+                          </button>
+                          <button
+                            type="button"
+                            disabled={submittingId === app.id}
+                            onClick={() => handleDecision('REJECTED', app)}
+                            className="rounded-xl bg-rose-50 border border-rose-200 px-2.5 py-1.5 text-[11px] font-extrabold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Application Detail Modal */}
+      {selectedApp ? (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs">
+          <div className="clay-panel w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 space-y-5">
+            <div className="flex items-start justify-between border-b border-[#E7D9CD] pb-4">
+              <div>
+                <h2 className="text-lg font-extrabold text-[#1F1A17]">{selectedApp.fullName}</h2>
+                <p className="text-xs font-semibold text-[#665951]">{selectedApp.campaignTitle} · {selectedApp.location}</p>
+              </div>
+              <button type="button" onClick={() => setSelectedApp(null)} aria-label="Close application details" className="text-[#665951] hover:text-[#1F1A17]">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="clay-inset p-3.5">
+                <span className="text-[10px] font-bold text-[#665951] block">Contact</span>
+                <div className="mt-1 font-bold text-[#1F1A17] inline-flex items-center gap-1"><Phone className="h-3 w-3" /> {selectedApp.mobileNumber}</div>
+                <div className="mt-0.5 text-[11px] text-[#544942] flex items-center gap-1"><Mail className="h-3 w-3" /> {selectedApp.email}</div>
+              </div>
+              <div className="clay-inset p-3.5">
+                <span className="text-[10px] font-bold text-[#665951] block">Expected Charges</span>
+                <strong className="text-base text-[#0A7D53]">{formatCurrency(selectedApp.expectedCharges ?? selectedApp.campaignBudget)}</strong>
+                <span className="block text-[10px] font-semibold text-[#544942]">{selectedApp.budgetAccepted ? 'Budget Accepted' : 'Proposed Quote'}</span>
+              </div>
+              <div className="clay-inset p-3.5">
+                <span className="text-[10px] font-bold text-[#665951] block">Instagram Followers</span>
+                <strong className="text-base text-[#1F1A17]">{selectedApp.instagramFollowers.toLocaleString()}</strong>
+              </div>
+              <div className="clay-inset p-3.5">
+                <span className="text-[10px] font-bold text-[#665951] block">YouTube Subscribers</span>
+                <strong className="text-base text-[#1F1A17]">{selectedApp.youtubeSubscribers.toLocaleString()}</strong>
+              </div>
+            </div>
+
+            <div className="clay-card p-4 text-xs space-y-1.5">
+              <div className="font-extrabold text-[#D94524]">Availability &amp; Notes</div>
+              <p className="font-semibold text-[#1F1A17]">{selectedApp.availability} ({selectedApp.preferredTimings})</p>
+              <p className="text-[#544942] leading-relaxed">{selectedApp.additionalNotes || 'No extra notes provided.'}</p>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={submittingId === selectedApp.id}
+                onClick={() => handleDecision('REJECTED', selectedApp)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-50 border border-rose-200 px-4 py-2.5 text-xs font-extrabold text-rose-700 disabled:opacity-50"
+              >
+                <XCircle className="h-4 w-4" /> Reject
+              </button>
+              <button
+                type="button"
+                disabled={submittingId === selectedApp.id}
+                onClick={() => handleDecision('ACCEPTED', selectedApp)}
+                className="clay-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-bold disabled:opacity-50"
+              >
+                <CheckCircle2 className="h-4 w-4" /> Accept Influencer
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <DisconnectedNoticeModal
+        open={Boolean(noticeAction)}
+        onClose={() => setNoticeAction(null)}
+        actionLabel={noticeAction || undefined}
+        variant="clay"
+      />
+    </div>
+  );
+}

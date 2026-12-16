@@ -1,0 +1,85 @@
+@import "tailwindcss";
+@source "../../../../packages/shared-ui/src";
+
+:root {
+  --neu-bg: #e7ecf3;
+  --neu-surface: #ecf1f7;
+  --neu-dark: #c5cedb;
+  --neu-light: #ffffff;
+  --neu-ink: #1e293b;
+  --neu-muted: #526075;
+}
+
+@layer base {
+  body {
+    background-color: var(--neu-bg);
+    color: var(--neu-ink);
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  }
+}
+
+.neu-surface {
+  background: linear-gradient(145deg, #f0f4f9, #dfe6f0);
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    10px 10px 24px #c7d0dc,
+    -10px -10px 24px #ffffff;
+}
+
+.neu-card {
+  background: linear-gradient(145deg, #eef2f8, #e2e8f1);
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow:
+    7px 7px 16px #c8d1dd,
+    -7px -7px 16px #ffffff;
+}
+
+.neu-inset {
+  background: #e4eaf2;
+  border-radius: 14px;
+  box-shadow:
+    inset 4px 4px 9px #c6cfdc,
+    inset -4px -4px 9px #ffffff;
+}
+
+.neu-btn-primary {
+  background: linear-gradient(145deg, #4f46e5, #4338ca);
+  color: #ffffff;
+  font-weight: 700;
+  border-radius: 14px;
+  box-shadow:
+    5px 5px 14px rgba(67, 56, 202, 0.32),
+    -4px -4px 10px rgba(255, 255, 255, 0.85);
+  transition: transform 150ms ease, filter 150ms ease;
+}
+
+.neu-btn-primary:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+}
+
+.neu-btn-flat {
+  background: #e7ecf3;
+  color: #1e293b;
+  font-weight: 700;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  box-shadow:
+    4px 4px 10px #c7d0dc,
+    -4px -4px 10px #ffffff;
+  transition: box-shadow 150ms ease;
+}
+
+.neu-btn-flat:hover {
+  box-shadow:
+    2px 2px 6px #c7d0dc,
+    -2px -2px 6px #ffffff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .neu-btn-primary:hover {
+    transform: none;
+  }
+}

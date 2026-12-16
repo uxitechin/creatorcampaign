@@ -1,0 +1,135 @@
+@import "tailwindcss";
+@source "../../../../packages/shared-ui/src";
+@import "../../../../packages/shared-ui/src/buttons.css";
+
+:root {
+  --clay-bg: #f6efe9;
+  --clay-surface: #fffaf6;
+  --clay-ink: #221c19;
+  --clay-muted: #6e6159;
+  --clay-coral: #ff6b4a;
+  --clay-mint: #10b981;
+  --clay-violet: #6d5dfc;
+}
+
+@layer base {
+  body {
+    background-color: var(--clay-bg);
+    color: var(--clay-ink);
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  }
+}
+
+.clay-card {
+  background: linear-gradient(145deg, #fffdfb, #f7ede5);
+  border-radius: 28px;
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    14px 14px 32px rgba(176, 146, 126, 0.2),
+    -10px -10px 26px rgba(255, 255, 255, 0.92),
+    inset 2px 2px 6px rgba(255, 255, 255, 0.85),
+    inset -3px -3px 8px rgba(214, 186, 166, 0.16);
+}
+
+.clay-card-sm {
+  background: linear-gradient(145deg, #fffdfb, #f9f1ea);
+  border-radius: 22px;
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    8px 8px 20px rgba(176, 146, 126, 0.16),
+    -6px -6px 16px rgba(255, 255, 255, 0.9),
+    inset 2px 2px 4px rgba(255, 255, 255, 0.8);
+}
+
+.clay-inset {
+  background: #f1e6dd;
+  border-radius: 18px;
+  box-shadow:
+    inset 4px 4px 10px rgba(180, 148, 128, 0.22),
+    inset -4px -4px 10px rgba(255, 255, 255, 0.85);
+}
+
+.clay-btn-primary {
+  background: linear-gradient(145deg, #ff7a5c, #f25533);
+  color: #ffffff;
+  border-radius: 18px;
+  box-shadow:
+    0 10px 22px rgba(242, 85, 51, 0.28),
+    inset 2px 2px 4px rgba(255, 255, 255, 0.35),
+    inset -2px -3px 5px rgba(168, 42, 18, 0.22);
+  transition: transform 180ms ease, box-shadow 180ms ease;
+}
+
+.clay-btn-primary:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    0 14px 28px rgba(242, 85, 51, 0.34),
+    inset 2px 2px 4px rgba(255, 255, 255, 0.4);
+}
+
+.clay-btn-secondary {
+  background: linear-gradient(145deg, #ffffff, #f3e8df);
+  color: #2c2420;
+  border-radius: 18px;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    6px 6px 16px rgba(176, 146, 126, 0.18),
+    -4px -4px 12px rgba(255, 255, 255, 0.9),
+    inset 1px 1px 3px rgba(255, 255, 255, 0.8);
+  transition: transform 180ms ease;
+}
+
+.clay-btn-secondary:hover {
+  transform: translateY(-1px);
+}
+
+@keyframes cs-marquee-scroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.cs-marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: cs-marquee-scroll 38s linear infinite;
+}
+
+.cs-marquee-group {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  padding-right: 0.875rem;
+  flex-shrink: 0;
+}
+
+.cs-marquee-track:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cs-marquee-track {
+    animation: none;
+    width: auto;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.75rem;
+    padding: 0 1rem;
+  }
+  .cs-marquee-group[aria-hidden='true'] {
+    display: none;
+  }
+  .cs-marquee-group {
+    flex-wrap: wrap;
+    justify-content: center;
+    padding-right: 0;
+  }
+  .clay-btn-primary:hover,
+  .clay-btn-secondary:hover {
+    transform: none;
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@promo/owner",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -p 4001",
+    "build": "next build",
+    "start": "next start -p 4001",
+    "lint": "eslint"
+  },
+  "dependencies": {
+    "@promo/shared-types": "*",
+    "@promo/shared-ui": "*",
+    "@promo/supabase": "*",
+    "@promo/validations": "*"
+  }
+}
