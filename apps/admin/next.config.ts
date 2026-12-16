@@ -11,6 +11,7 @@ const nextConfig: NextConfig = {
     '@promo/supabase',
     '@promo/validations',
   ],
+  outputFileTracingRoot: path.join(__dirname, '../..'),
   turbopack: {
     root: path.join(__dirname, '../..'),
   },
