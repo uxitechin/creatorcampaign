@@ -1,10 +1,10 @@
 import React from 'react';
-import { fetchOwnerWorkspaceData } from '@/lib/owner-queries';
+import { fetchOwnerCampaignsList } from '@/lib/owner-queries';
 import { OwnerCampaignsClient } from '@/components/OwnerCampaignsClient';
 
 export const dynamic = 'force-dynamic';
 
 export default async function MyCampaignsPage() {
-  const { campaigns } = await fetchOwnerWorkspaceData();
+  const campaigns = await fetchOwnerCampaignsList();
   return <OwnerCampaignsClient campaigns={campaigns} />;
 }

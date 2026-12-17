@@ -1,4 +1,5 @@
 import { cache } from 'react';
+import { cookies } from 'next/headers';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
 import type { AuthRole } from '@promo/shared-types';
@@ -66,113 +67,150 @@ export interface PortalSessionContext {
   } | null;
 }
 
-type PortalAuthResolution =
+export type PortalAuthResolution =
   | { status: 'unconfigured' }
   | { status: 'unauthenticated' }
   | { status: 'unauthorized' }
   | { status: 'no_publisher' }
   | { status: 'ok'; context: PortalSessionContext };
 
+async function hasSupabaseAuthCookie(): Promise<boolean> {
+  try {
+    const cookieStore = await cookies();
+    return cookieStore.getAll().some((cookie) => cookie.name.startsWith('sb-'));
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Request-memoized via React cache() so layout.tsx and page.tsx within one SSR request
- * execute at most ONE auth.getUser() call and ONE parallel profile lookup.
+ * execute at most ONE auth check (fast local getClaims for SSR renders, strict getUser for API mutations)
+ * and ONE parallel profile + publisher_profiles lookup.
  */
-const resolvePortalAuthState = cache(async (requiredRole: AuthRole): Promise<PortalAuthResolution> => {
-  const { isConfigured } = getSupabasePublicConfig();
-  if (!isConfigured) {
-    return { status: 'unconfigured' };
-  }
-
-  const supabase = await createServerSupabaseClient();
-  if (!supabase) {
-    return { status: 'unconfigured' };
-  }
-
-  const {
-    data: { user },
-    error: authError,
-  } = await supabase.auth.getUser();
-
-  if (authError || !user) {
-    return { status: 'unauthenticated' };
-  }
-
-  const admin = createSupabaseAdminClient();
-  const lookupDb = admin ?? supabase;
-
-  const [profileResult, publisherResult] = await Promise.all([
-    lookupDb
-      .from('profiles')
-      .select('id, email, full_name, phone, city, role, is_active, is_suspended')
-      .eq('id', user.id)
-      .maybeSingle(),
-    requiredRole === 'OWNER'
-      ? lookupDb
-          .from('publisher_profiles')
-          .select('id, organization_name, publisher_type, website_url, city, phone, description, verified')
-          .eq('user_id', user.id)
-          .maybeSingle()
-      : Promise.resolve({ data: null, error: null }),
-  ]);
-
-  const profileRow = profileResult.data;
-  if (profileResult.error || !profileRow) {
-    return { status: 'unauthorized' };
-  }
-
-  const normalizedRole = normalizePortalRole(profileRow.role);
-  if (
-    profileRow.is_suspended ||
-    profileRow.is_active === false ||
-    normalizedRole !== requiredRole
-  ) {
-    return { status: 'unauthorized' };
-  }
-
-  let publisherProfile: PortalSessionContext['publisherProfile'] = null;
-  if (requiredRole === 'OWNER') {
-    const pubRow = publisherResult.data;
-    if (!pubRow) {
-      return { status: 'no_publisher' };
+const resolvePortalAuthStateInternal = cache(
+  async (requiredRole: AuthRole, strictUser: boolean): Promise<PortalAuthResolution> => {
+    const { isConfigured } = getSupabasePublicConfig();
+    if (!isConfigured) {
+      return { status: 'unconfigured' };
     }
-    const pubTypeRaw = String(pubRow.publisher_type ?? 'BRAND').toUpperCase();
-    publisherProfile = {
-      id: String(pubRow.id),
-      organizationName: String(pubRow.organization_name ?? ''),
-      publisherType:
-        pubTypeRaw === 'AGENCY' || pubTypeRaw === 'COORDINATOR' ? pubTypeRaw : 'BRAND',
-      websiteUrl: String(pubRow.website_url ?? ''),
-      city: String(pubRow.city ?? ''),
-      phone: String(pubRow.phone ?? ''),
-      description: String(pubRow.description ?? ''),
-      verified: Boolean(pubRow.verified),
+
+    if (!(await hasSupabaseAuthCookie())) {
+      return { status: 'unauthenticated' };
+    }
+
+    const supabase = await createServerSupabaseClient();
+    if (!supabase) {
+      return { status: 'unconfigured' };
+    }
+
+    let userId: string | null = null;
+    let userEmail = '';
+
+    if (!strictUser) {
+      const { data: claimsData, error: claimsError } = await supabase.auth.getClaims();
+      if (!claimsError && typeof claimsData?.claims?.sub === 'string') {
+        userId = claimsData.claims.sub;
+        userEmail = typeof claimsData.claims.email === 'string' ? claimsData.claims.email : '';
+      }
+    }
+
+    if (!userId) {
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError || !user) {
+        return { status: 'unauthenticated' };
+      }
+      userId = user.id;
+      userEmail = user.email ?? '';
+    }
+
+    const admin = createSupabaseAdminClient();
+    const lookupDb = admin ?? supabase;
+
+    const [profileResult, publisherResult] = await Promise.all([
+      lookupDb
+        .from('profiles')
+        .select('id, email, full_name, phone, city, role, is_active, is_suspended')
+        .eq('id', userId)
+        .maybeSingle(),
+      requiredRole === 'OWNER'
+        ? lookupDb
+            .from('publisher_profiles')
+            .select('id, organization_name, publisher_type, website_url, city, phone, description, verified')
+            .eq('user_id', userId)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
+
+    const profileRow = profileResult.data;
+    if (profileResult.error || !profileRow) {
+      return { status: 'unauthorized' };
+    }
+
+    const normalizedRole = normalizePortalRole(profileRow.role);
+    if (
+      profileRow.is_suspended ||
+      profileRow.is_active === false ||
+      normalizedRole !== requiredRole
+    ) {
+      return { status: 'unauthorized' };
+    }
+
+    let publisherProfile: PortalSessionContext['publisherProfile'] = null;
+    if (requiredRole === 'OWNER') {
+      const pubRow = publisherResult.data;
+      if (!pubRow) {
+        return { status: 'no_publisher' };
+      }
+      const pubTypeRaw = String(pubRow.publisher_type ?? 'BRAND').toUpperCase();
+      publisherProfile = {
+        id: String(pubRow.id),
+        organizationName: String(pubRow.organization_name ?? ''),
+        publisherType:
+          pubTypeRaw === 'AGENCY' || pubTypeRaw === 'COORDINATOR' ? pubTypeRaw : 'BRAND',
+        websiteUrl: String(pubRow.website_url ?? ''),
+        city: String(pubRow.city ?? ''),
+        phone: String(pubRow.phone ?? ''),
+        description: String(pubRow.description ?? ''),
+        verified: Boolean(pubRow.verified),
+      };
+    }
+
+    return {
+      status: 'ok',
+      context: {
+        supabase,
+        admin,
+        user: { id: userId, email: userEmail || String(profileRow.email ?? '') },
+        profile: {
+          id: String(profileRow.id),
+          email: String(profileRow.email ?? userEmail ?? ''),
+          fullName: String(profileRow.full_name ?? ''),
+          phone: String(profileRow.phone ?? ''),
+          city: String(profileRow.city ?? ''),
+          role: normalizedRole,
+          isActive: Boolean(profileRow.is_active),
+        },
+        publisherProfile,
+      },
     };
   }
+);
 
-  return {
-    status: 'ok',
-    context: {
-      supabase,
-      admin,
-      user: { id: user.id, email: user.email ?? profileRow.email ?? '' },
-      profile: {
-        id: String(profileRow.id),
-        email: String(profileRow.email ?? user.email ?? ''),
-        fullName: String(profileRow.full_name ?? ''),
-        phone: String(profileRow.phone ?? ''),
-        city: String(profileRow.city ?? ''),
-        role: normalizedRole,
-        isActive: Boolean(profileRow.is_active),
-      },
-      publisherProfile,
-    },
-  };
-});
+export async function resolvePortalAuthResolution(
+  requiredRole: AuthRole
+): Promise<PortalAuthResolution> {
+  return resolvePortalAuthStateInternal(requiredRole, false);
+}
 
 export async function getAuthenticatedPortalContext(
   requiredRole: AuthRole
 ): Promise<PortalSessionContext | null> {
-  const resolution = await resolvePortalAuthState(requiredRole);
+  const resolution = await resolvePortalAuthStateInternal(requiredRole, false);
   return resolution.status === 'ok' ? resolution.context : null;
 }
 
@@ -182,7 +220,7 @@ export async function requirePortalApiContext(
   | { ok: true; context: PortalSessionContext }
   | { ok: false; response: NextResponse }
 > {
-  const resolution = await resolvePortalAuthState(requiredRole);
+  const resolution = await resolvePortalAuthStateInternal(requiredRole, true);
 
   if (resolution.status === 'unconfigured') {
     return {

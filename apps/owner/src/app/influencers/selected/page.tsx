@@ -1,13 +1,12 @@
 import React from 'react';
-import { fetchOwnerWorkspaceData } from '@/lib/owner-queries';
+import { fetchOwnerApplicationsList } from '@/lib/owner-queries';
 import { OwnerActionButton, formatBudgetModeLabel, formatCompactNumber, formatCurrency } from '@promo/shared-ui';
 import { CheckCircle2, Mail, Phone, ExternalLink, Users } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
 
 export default async function SelectedInfluencersPage() {
-  const { applications } = await fetchOwnerWorkspaceData();
-  const selected = applications.filter((a) => a.status === 'ACCEPTED');
+  const selected = await fetchOwnerApplicationsList('ACCEPTED');
 
   return (
     <div className="space-y-6">

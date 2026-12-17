@@ -1,9 +1,21 @@
 import type { Metadata, Viewport } from 'next';
+import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
 import { Toaster } from 'sonner';
 import { isSupabaseConfigured } from '@promo/supabase';
+import { resolvePortalAuthResolution } from '@promo/supabase/admin';
 import { fetchOwnerShellSummary } from '@/lib/owner-queries';
 import { OwnerShell, type OwnerShellIdentity } from '@/components/OwnerShell';
 import './globals.css';
+
+const OWNER_AUTH_PATHS = new Set([
+  '/owner/login',
+  '/owner/register',
+  '/login',
+  '/register',
+  '/reset-password',
+  '/auth/callback',
+]);
 
 export const dynamic = 'force-dynamic';
 
@@ -51,7 +63,21 @@ export default async function RootLayout({
   children: React.ReactNode;
 }>) {
   const supabaseConnected = isSupabaseConfigured();
-  const shell = await fetchOwnerShellSummary();
+  const headerStore = await headers();
+  const pathname = headerStore.get('x-portal-pathname') ?? '';
+  const isPublicAuthPath = OWNER_AUTH_PATHS.has(pathname);
+
+  if (supabaseConnected && !isPublicAuthPath && pathname !== '') {
+    const resolution = await resolvePortalAuthResolution('OWNER');
+    if (resolution.status === 'unauthenticated') {
+      redirect('/owner/login');
+    }
+    if (resolution.status === 'unauthorized' || resolution.status === 'no_publisher') {
+      redirect('/owner/login?error=unauthorized');
+    }
+  }
+
+  const shell = isPublicAuthPath ? null : await fetchOwnerShellSummary();
 
   const ownerIdentity: OwnerShellIdentity | null = shell
     ? {

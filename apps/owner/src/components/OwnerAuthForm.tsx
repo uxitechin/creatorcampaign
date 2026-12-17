@@ -2,7 +2,7 @@
 
 import React, { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -60,7 +60,6 @@ function getSafeNextPath(rawNext: string | null): string {
 }
 
 function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const nextPath = getSafeNextPath(searchParams.get('next'));
   const authErrorParam = searchParams.get('error');
@@ -210,8 +209,7 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
       }
 
       toast.success('Signed in to Business Owner portal.');
-      router.push(nextPath);
-      router.refresh();
+      window.location.assign(nextPath);
     } catch {
       setServerError('Network error while signing in. Please try again.');
     } finally {

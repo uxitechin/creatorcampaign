@@ -16,18 +16,38 @@ interface PortalProxyOptions {
  */
 export async function handlePortalProxy(
   request: NextRequest,
-  { requiredRole, loginPath, publicPaths }: PortalProxyOptions
+  { loginPath, publicPaths }: PortalProxyOptions
 ): Promise<NextResponse> {
   const { url, anonKey, isConfigured } = getSupabasePublicConfig();
   const { pathname } = request.nextUrl;
 
+  if (pathname.startsWith('/api/')) {
+    return NextResponse.next({ request });
+  }
+
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set('x-portal-pathname', pathname);
+  const forwardedRequest = { headers: requestHeaders };
+
   if (!isConfigured) {
-    const response = NextResponse.next({ request });
+    const response = NextResponse.next({ request: forwardedRequest });
     response.headers.set('x-ui-preview-mode', 'disconnected');
     return response;
   }
 
-  let response = NextResponse.next({ request });
+  if (publicPaths.has(pathname)) {
+    return NextResponse.next({ request: forwardedRequest });
+  }
+
+  const hasAuthCookie = request.cookies.getAll().some((cookie) => cookie.name.startsWith('sb-'));
+  if (!hasAuthCookie) {
+    const redirectUrl = request.nextUrl.clone();
+    redirectUrl.pathname = loginPath;
+    redirectUrl.searchParams.set('next', pathname);
+    return NextResponse.redirect(redirectUrl);
+  }
+
+  let response = NextResponse.next({ request: forwardedRequest });
 
   const supabase = createServerClient(url, anonKey, {
     cookies: {
@@ -36,49 +56,27 @@ export async function handlePortalProxy(
       },
       setAll(cookiesToSet) {
         cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
-        response = NextResponse.next({ request });
+        response = NextResponse.next({ request: forwardedRequest });
         cookiesToSet.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
       },
     },
   });
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Fast local JWKS verification (~1ms); only hit Auth server if token is absent/expired so refresh works seamlessly.
+  const { data: claimsData, error: claimsError } = await supabase.auth.getClaims();
+  let userId = typeof claimsData?.claims?.sub === 'string' ? claimsData.claims.sub : null;
 
-  if (pathname.startsWith('/api/')) {
-    return response;
+  if (claimsError || !userId) {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    userId = user?.id ?? null;
   }
 
-  if (publicPaths.has(pathname)) {
-    return response;
-  }
-
-  if (!user) {
+  if (!userId) {
     const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = loginPath;
     redirectUrl.searchParams.set('next', pathname);
-    return NextResponse.redirect(redirectUrl);
-  }
-
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('role, is_active, is_suspended')
-    .eq('id', user.id)
-    .maybeSingle();
-
-  const role = profile?.role as string | undefined;
-  const normalizedRole =
-    role === 'SUPER_ADMIN' || role === 'ADMIN'
-      ? 'ADMIN'
-      : role === 'PUBLISHER' || role === 'OWNER'
-      ? 'OWNER'
-      : null;
-
-  if (!profile || profile.is_suspended || profile.is_active === false || normalizedRole !== requiredRole) {
-    const redirectUrl = request.nextUrl.clone();
-    redirectUrl.pathname = loginPath;
-    redirectUrl.searchParams.set('error', 'unauthorized');
     return NextResponse.redirect(redirectUrl);
   }
 

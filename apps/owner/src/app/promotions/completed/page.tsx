@@ -1,13 +1,12 @@
 import React from 'react';
-import { fetchOwnerWorkspaceData } from '@/lib/owner-queries';
+import { fetchOwnerCampaignsList } from '@/lib/owner-queries';
 import { formatCurrency, formatShortDate } from '@promo/shared-ui';
 import { Award, CheckCircle2 } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
 
 export default async function CompletedPromotionsPage() {
-  const { campaigns } = await fetchOwnerWorkspaceData();
-  const completed = campaigns.filter((c) => c.status === 'COMPLETED');
+  const completed = await fetchOwnerCampaignsList('COMPLETED');
 
   return (
     <div className="space-y-6">

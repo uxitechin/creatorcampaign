@@ -102,6 +102,12 @@ export const fetchAdminShellSummary = cache(async (): Promise<AdminShellSummary>
   };
 });
 
+const ADMIN_CAMPAIGN_COLUMNS =
+  'id, owner_id, publisher_id, title, brand_name, category, description, platform, campaign_type, custom_promotion_type, location, budget, budget_max, budget_mode, required_influencer_count, filled_slots, start_date, application_deadline, required_timings, content_instructions, special_requirements, status, rejection_reason, applications_count, created_at';
+
+const ADMIN_APP_SUMMARY_COLUMNS =
+  'id, campaign_id, full_name, mobile_number, email, location, instagram_url, instagram_followers, youtube_url, youtube_subscribers, other_social_links, campaign_budget, budget_mode, expected_charges, budget_accepted, availability, preferred_timings, additional_notes, status, applied_at, campaigns(title, brand_name, budget_mode)';
+
 export const fetchAdminDashboardData = cache(async (): Promise<AdminDashboardData> => {
   if (!isSupabaseConfigured()) {
     const pendingCampaigns = PREVIEW_CAMPAIGNS.filter((c) => c.status === 'PENDING_APPROVAL');
@@ -139,56 +145,33 @@ export const fetchAdminDashboardData = cache(async (): Promise<AdminDashboardDat
 
   const db = context.admin ?? context.supabase;
 
-  const [
-    totalOwnersRes,
-    activeOwnersRes,
-    totalCampaignsRes,
-    publishedCampaignsRes,
-    pendingCountRes,
-    totalAppsRes,
-    acceptedAppsRes,
-    pendingRowsRes,
-    recentAppRowsRes,
-  ] = await Promise.all([
-    db.from('publisher_profiles').select('id', { count: 'exact', head: true }),
-    db
-      .from('publisher_profiles')
-      .select('id, profiles!inner(id)', { count: 'exact', head: true })
-      .eq('profiles.is_active', true),
-    db.from('campaigns').select('id', { count: 'exact', head: true }),
-    db.from('campaigns').select('id', { count: 'exact', head: true }).eq('status', 'PUBLISHED'),
+  const [statsRes, pendingRowsRes, recentAppRowsRes] = await Promise.all([
+    db.rpc('get_admin_dashboard_stats'),
     db
       .from('campaigns')
-      .select('id', { count: 'exact', head: true })
-      .eq('status', 'PENDING_APPROVAL'),
-    db.from('campaign_applications').select('id', { count: 'exact', head: true }),
-    db
-      .from('campaign_applications')
-      .select('id', { count: 'exact', head: true })
-      .eq('status', 'ACCEPTED'),
-    db
-      .from('campaigns')
-      .select('*')
+      .select(ADMIN_CAMPAIGN_COLUMNS)
       .eq('status', 'PENDING_APPROVAL')
       .order('created_at', { ascending: false })
       .limit(5),
     db
       .from('campaign_applications')
-      .select('*, campaigns(title, brand_name, budget_mode)')
+      .select(ADMIN_APP_SUMMARY_COLUMNS)
       .order('applied_at', { ascending: false })
       .limit(5),
   ]);
 
+  const rawStats = (statsRes.data ?? {}) as Record<string, unknown>;
+
   return {
     connected: true,
     authenticated: true,
-    totalOwners: totalOwnersRes.count ?? 0,
-    activeOwners: activeOwnersRes.count ?? 0,
-    totalCampaigns: totalCampaignsRes.count ?? 0,
-    publishedCampaigns: publishedCampaignsRes.count ?? 0,
-    pendingApprovalsCount: pendingCountRes.count ?? 0,
-    totalApplications: totalAppsRes.count ?? 0,
-    acceptedApplications: acceptedAppsRes.count ?? 0,
+    totalOwners: Number(rawStats.totalOwners ?? 0),
+    activeOwners: Number(rawStats.activeOwners ?? 0),
+    totalCampaigns: Number(rawStats.totalCampaigns ?? 0),
+    publishedCampaigns: Number(rawStats.publishedCampaigns ?? 0),
+    pendingApprovalsCount: Number(rawStats.pendingApprovalsCount ?? 0),
+    totalApplications: Number(rawStats.totalApplications ?? 0),
+    acceptedApplications: Number(rawStats.acceptedApplications ?? 0),
     pendingCampaigns: (pendingRowsRes.data ?? []).map((row) => mapDbCampaignToModel(row)),
     recentApplications: (recentAppRowsRes.data ?? []).map((row) => mapDbApplicationToModel(row)),
   };
@@ -227,7 +210,7 @@ export const fetchAdminCampaignsPageData = cache(async (): Promise<Campaign[]> =
   const db = context.admin ?? context.supabase;
   const { data: campaignRows } = await db
     .from('campaigns')
-    .select('*')
+    .select(ADMIN_CAMPAIGN_COLUMNS)
     .order('created_at', { ascending: false })
     .limit(150);
 
@@ -270,13 +253,13 @@ export const fetchAdminReportsPageData = cache(async () => {
 
   const db = context.admin ?? context.supabase;
   const [{ data: campaignRows }, { data: appRows }, { data: categoryRows }] = await Promise.all([
-    db.from('campaigns').select('*').order('created_at', { ascending: false }).limit(300),
+    db.from('campaigns').select(ADMIN_CAMPAIGN_COLUMNS).order('created_at', { ascending: false }).limit(300),
     db
       .from('campaign_applications')
-      .select('*, campaigns(title, brand_name, budget_mode)')
+      .select(ADMIN_APP_SUMMARY_COLUMNS)
       .order('applied_at', { ascending: false })
       .limit(300),
-    db.from('campaign_categories').select('*').order('name', { ascending: true }),
+    db.from('campaign_categories').select('id, name, slug, description, is_active').order('name', { ascending: true }),
   ]);
 
   const campaigns = (campaignRows ?? []).map((row) => mapDbCampaignToModel(row));

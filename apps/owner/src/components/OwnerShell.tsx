@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createBrowserSupabaseClient } from '@promo/supabase';
@@ -54,6 +54,12 @@ export function OwnerShell({
   const [signingOut, setSigningOut] = useState(false);
   const [extraUnread, setExtraUnread] = useState(0);
   const [cleared, setCleared] = useState(false);
+  const pathnameRef = useRef(pathname);
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    pathnameRef.current = pathname;
+  }, [pathname]);
 
   const unreadCount = cleared ? 0 : (ownerIdentity?.unreadNotifications ?? 0) + extraUnread;
 
@@ -61,6 +67,19 @@ export function OwnerShell({
     if (!isConfigured || !ownerIdentity?.ownerId) return;
     const supabase = createBrowserSupabaseClient();
     if (!supabase) return;
+
+    const scheduleRefresh = () => {
+      if (pathnameRef.current === '/campaigns/new' || pathnameRef.current === '/settings') {
+        return;
+      }
+      if (refreshTimerRef.current) {
+        clearTimeout(refreshTimerRef.current);
+      }
+      refreshTimerRef.current = setTimeout(() => {
+        refreshTimerRef.current = null;
+        router.refresh();
+      }, 1000);
+    };
 
     const channel = supabase
       .channel(`owner-live-${ownerIdentity.ownerId}`)
@@ -72,9 +91,7 @@ export function OwnerShell({
           table: 'campaigns',
           filter: `owner_id=eq.${ownerIdentity.ownerId}`,
         },
-        () => {
-          router.refresh();
-        }
+        scheduleRefresh
       )
       .on(
         'postgres_changes',
@@ -89,7 +106,7 @@ export function OwnerShell({
           toast.success(`New creator application from ${applicant}!`);
           setCleared(false);
           setExtraUnread((c) => c + 1);
-          router.refresh();
+          scheduleRefresh();
         }
       )
       .on(
@@ -100,13 +117,15 @@ export function OwnerShell({
           table: 'campaign_applications',
           filter: `owner_id=eq.${ownerIdentity.ownerId}`,
         },
-        () => {
-          router.refresh();
-        }
+        scheduleRefresh
       )
       .subscribe();
 
     return () => {
+      if (refreshTimerRef.current) {
+        clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
       supabase.removeChannel(channel);
     };
   }, [isConfigured, ownerIdentity?.ownerId, router]);

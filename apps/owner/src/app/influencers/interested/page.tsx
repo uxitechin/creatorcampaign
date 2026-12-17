@@ -1,10 +1,10 @@
 import React from 'react';
-import { fetchOwnerWorkspaceData } from '@/lib/owner-queries';
+import { fetchOwnerApplicationsList } from '@/lib/owner-queries';
 import { InterestedInfluencersClient } from '@/components/InterestedInfluencersClient';
 
 export const dynamic = 'force-dynamic';
 
 export default async function InterestedInfluencersPage() {
-  const { applications } = await fetchOwnerWorkspaceData();
+  const applications = await fetchOwnerApplicationsList();
   return <InterestedInfluencersClient initialApplications={applications} />;
 }

@@ -1,25 +1,29 @@
 import React from 'react';
 import Link from 'next/link';
-import { fetchOwnerWorkspaceData } from '@/lib/owner-queries';
+import { fetchOwnerDashboardData } from '@/lib/owner-queries';
 import { OwnerActionButton, formatCompactNumber, formatCurrency } from '@promo/shared-ui';
 import { PlusCircle, Megaphone, Users, CheckCircle2, Award, BarChart3, Bell } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
 
 export default async function OwnerDashboardPage() {
-  const { owner, campaigns: myCampaigns, applications: myApps } = await fetchOwnerWorkspaceData();
+  const { owner, stats, recentApplications } = await fetchOwnerDashboardData();
 
-  const publishedCount = myCampaigns.filter((c) => c.status === 'PUBLISHED').length;
-  const selectedCount = myApps.filter((a) => a.status === 'ACCEPTED').length;
-  const completedCount = myCampaigns.filter((c) => c.status === 'COMPLETED').length;
-  const newSubmissionsCount = myApps.filter((a) => a.status === 'SUBMITTED').length;
-  const committedBudget = myApps
-    .filter((a) => a.status === 'ACCEPTED')
-    .reduce((sum, a) => sum + (a.expectedCharges || a.campaignBudget), 0);
+  const {
+    totalCampaigns,
+    draftCount,
+    pendingCount,
+    publishedCount,
+    completedCount,
+    totalApplications,
+    newSubmissionsCount,
+    selectedCount,
+    committedBudget,
+  } = stats;
 
   const chartBars = [
-    { label: 'Draft', count: myCampaigns.filter((c) => c.status === 'DRAFT').length, color: 'from-[#9A897E] to-[#75665D]' },
-    { label: 'Pending', count: myCampaigns.filter((c) => c.status === 'PENDING_APPROVAL').length, color: 'from-[#F59E0B] to-[#D97706]' },
+    { label: 'Draft', count: draftCount, color: 'from-[#9A897E] to-[#75665D]' },
+    { label: 'Pending', count: pendingCount, color: 'from-[#F59E0B] to-[#D97706]' },
     { label: 'Published', count: publishedCount, color: 'from-[#FF7D45] to-[#E84D2B]' },
     { label: 'Completed', count: completedCount, color: 'from-[#10B981] to-[#059669]' },
   ];
@@ -71,7 +75,7 @@ export default async function OwnerDashboardPage() {
             </span>
           </div>
           <div className="mt-2 text-3xl font-extrabold text-[#1F1A17]">{publishedCount}</div>
-          <div className="mt-1 text-[11px] font-bold text-[#D94524]">{myCampaigns.length} total campaigns</div>
+          <div className="mt-1 text-[11px] font-bold text-[#D94524]">{totalCampaigns} total campaigns</div>
         </Link>
 
         <Link href="/influencers/interested" className="clay-card p-5 hover:-translate-y-0.5 transition-transform">
@@ -81,7 +85,7 @@ export default async function OwnerDashboardPage() {
               <Users className="h-4 w-4" />
             </span>
           </div>
-          <div className="mt-2 text-3xl font-extrabold text-[#1F1A17]">{myApps.length}</div>
+          <div className="mt-2 text-3xl font-extrabold text-[#1F1A17]">{totalApplications}</div>
           <div className="mt-1 text-[11px] font-semibold text-[#665951]">Incoming &amp; reviewed</div>
         </Link>
 
@@ -150,13 +154,13 @@ export default async function OwnerDashboardPage() {
             </OwnerActionButton>
           </div>
 
-          {myApps.length === 0 ? (
+          {recentApplications.length === 0 ? (
             <div className="clay-inset p-8 text-center text-xs text-[#665951]">
               No applications received yet. Create and publish a campaign to start receiving direct creator applications.
             </div>
           ) : (
             <div className="space-y-3">
-              {myApps.slice(0, 6).map((app) => (
+              {recentApplications.map((app) => (
                 <div key={app.id} className="clay-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">

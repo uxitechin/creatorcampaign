@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createBrowserSupabaseClient } from '@promo/supabase';
@@ -46,11 +46,22 @@ export function AdminShell({
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!isConfigured || !adminEmail) return;
     const supabase = createBrowserSupabaseClient();
     if (!supabase) return;
+
+    const scheduleRefresh = () => {
+      if (refreshTimerRef.current) {
+        clearTimeout(refreshTimerRef.current);
+      }
+      refreshTimerRef.current = setTimeout(() => {
+        refreshTimerRef.current = null;
+        router.refresh();
+      }, 1000);
+    };
 
     const channel = supabase
       .channel('admin-governance-live')
@@ -58,23 +69,19 @@ export function AdminShell({
         if (payload.eventType === 'INSERT') {
           toast.info('New campaign submitted for Admin review.');
         }
-        router.refresh();
+        scheduleRefresh();
       })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'campaign_applications' }, () => {
-        router.refresh();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'publisher_profiles' }, () => {
-        router.refresh();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'campaign_categories' }, () => {
-        router.refresh();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'platform_settings' }, () => {
-        router.refresh();
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'campaign_applications' }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'publisher_profiles' }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'campaign_categories' }, scheduleRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'platform_settings' }, scheduleRefresh)
       .subscribe();
 
     return () => {
+      if (refreshTimerRef.current) {
+        clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
       supabase.removeChannel(channel);
     };
   }, [isConfigured, adminEmail, router]);

@@ -1,7 +1,25 @@
 import { createServerClient } from '@supabase/ssr';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 import { getSupabasePublicConfig } from './config';
+
+/**
+ * Creates a cookie-free stateless Supabase client for cacheable public reads (e.g. unstable_cache).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function createStatelessPublicSupabaseClient(): SupabaseClient<any> | null {
+  const { url, anonKey, isConfigured } = getSupabasePublicConfig();
+  if (!isConfigured) {
+    return null;
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return createClient<any>(url, anonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  });
+}
 
 /**
  * Creates a request-scoped SSR Supabase client when configured.

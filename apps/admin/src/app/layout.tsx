@@ -1,9 +1,14 @@
 import type { Metadata, Viewport } from 'next';
+import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
 import { Toaster } from 'sonner';
 import { isSupabaseConfigured } from '@promo/supabase';
+import { resolvePortalAuthResolution } from '@promo/supabase/admin';
 import { fetchAdminShellSummary } from '@/lib/admin-queries';
 import { AdminShell } from '@/components/AdminShell';
 import './globals.css';
+
+const ADMIN_AUTH_PATHS = new Set(['/admin/login', '/login', '/reset-password', '/auth/callback']);
 
 export const dynamic = 'force-dynamic';
 
@@ -51,7 +56,29 @@ export default async function RootLayout({
   children: React.ReactNode;
 }>) {
   const supabaseConnected = isSupabaseConfigured();
-  const data = await fetchAdminShellSummary();
+  const headerStore = await headers();
+  const pathname = headerStore.get('x-portal-pathname') ?? '';
+  const isPublicAuthPath = ADMIN_AUTH_PATHS.has(pathname);
+
+  if (supabaseConnected && !isPublicAuthPath && pathname !== '') {
+    const resolution = await resolvePortalAuthResolution('ADMIN');
+    if (resolution.status === 'unauthenticated') {
+      redirect('/admin/login');
+    }
+    if (resolution.status === 'unauthorized') {
+      redirect('/admin/login?error=unauthorized');
+    }
+  }
+
+  const data = isPublicAuthPath
+    ? {
+        connected: supabaseConnected,
+        authenticated: false,
+        adminEmail: null,
+        adminName: null,
+        pendingApprovalsCount: 0,
+      }
+    : await fetchAdminShellSummary();
 
   return (
     <html lang="en">
