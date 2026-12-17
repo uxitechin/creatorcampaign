@@ -272,7 +272,7 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
       const pendingOtp = {
         email: normalizedValues.email,
         maskedEmail: payload.maskedEmail || 'your email address',
-        otpLength: payload.otpLength ?? 6,
+        otpLength: payload.otpLength ?? 4,
         cooldownSeconds: payload.cooldownSeconds ?? 30,
       };
 

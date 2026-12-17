@@ -6,17 +6,17 @@ import { createSupabaseAdminClient } from '@promo/supabase/admin';
 import { checkRateLimit, getClientIp, verifySameOriginRequest } from '@promo/supabase/security';
 import { getSmtpConfigurationStatus, sendEmailViaResend } from '@promo/supabase/smtp';
 import { buildOwnerOtpVerificationEmail } from '@promo/supabase/email-templates';
+import {
+  OWNER_OTP_LENGTH,
+  OWNER_OTP_TTL_MS,
+  generateFourDigitOtp,
+  hashOwnerOtp,
+  maskEmailAddress,
+} from '@/lib/owner-otp';
 
 const RATE_LIMIT_MESSAGE = 'Registration emails are temporarily limited. Please try again later.';
 const EXISTING_ACCOUNT_MESSAGE =
   'This email is already registered. Please sign in or use password recovery.';
-
-function maskEmailAddress(email: string): string {
-  const [local, domain] = email.split('@');
-  if (!local || !domain) return 'your email address';
-  if (local.length <= 2) return `${local[0]}****@${domain}`;
-  return `${local.slice(0, 2)}****@${domain}`;
-}
 
 export async function POST(request: NextRequest) {
   if (!verifySameOriginRequest(request)) {
@@ -64,6 +64,18 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { ok: false, code: 'RATE_LIMITED', error: RATE_LIMIT_MESSAGE },
       { status: 429, headers: { 'Retry-After': String(emailLimit.retryAfterSeconds) } }
+    );
+  }
+
+  const smtpStatus = getSmtpConfigurationStatus();
+  if (!smtpStatus.resendConfigured) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: 'EMAIL_SERVICE_UNCONFIGURED',
+        error: 'Email verification requires RESEND_API_KEY configured on the server.',
+      },
+      { status: 503 }
     );
   }
 
@@ -116,7 +128,8 @@ export async function POST(request: NextRequest) {
     registration_state: 'PENDING_OTP',
   };
 
-  let existingPendingUserId: string | null = null;
+  let pendingUserId: string | null = null;
+  let existingAppMeta: Record<string, unknown> = {};
   const matchedUserId = existingProfileResult.data?.id ?? existingPubResult.data?.user_id ?? null;
 
   if (matchedUserId) {
@@ -135,119 +148,81 @@ export async function POST(request: NextRequest) {
     }
 
     if (authLookup?.user) {
-      // Allow resuming incomplete registration only while account_status !== ACTIVE;
-      // if user verified email earlier in Step 2 without finishing Step 3, keep email_confirmed_at intact!
-      existingPendingUserId = authLookup.user.id;
-      await admin.auth.admin.updateUserById(existingPendingUserId, {
-        user_metadata: userMetadata,
-      });
+      pendingUserId = authLookup.user.id;
+      existingAppMeta = (authLookup.user.app_metadata ?? {}) as Record<string, unknown>;
     }
   }
 
-  const smtpStatus = getSmtpConfigurationStatus();
+  if (!pendingUserId) {
+    const created = await admin.auth.admin.createUser({
+      email: v.email,
+      email_confirm: false,
+      user_metadata: userMetadata,
+    });
 
-  if (smtpStatus.resendConfigured) {
-    if (!existingPendingUserId) {
-      const created = await admin.auth.admin.createUser({
-        email: v.email,
-        email_confirm: false,
-        user_metadata: userMetadata,
-      });
-
-      if (created.error || !created.data?.user?.id) {
-        const msg = created.error?.message?.toLowerCase() ?? '';
-        if (msg.includes('already') || msg.includes('exists')) {
-          return NextResponse.json(
-            { ok: false, code: 'ACCOUNT_EXISTS', error: EXISTING_ACCOUNT_MESSAGE },
-            { status: 409 }
-          );
-        }
+    if (created.error || !created.data?.user?.id) {
+      const msg = created.error?.message?.toLowerCase() ?? '';
+      if (msg.includes('already') || msg.includes('exists')) {
         return NextResponse.json(
-          { ok: false, code: 'SIGNUP_FAILED', error: 'Could not initialize registration. Please try again.' },
-          { status: 400 }
+          { ok: false, code: 'ACCOUNT_EXISTS', error: EXISTING_ACCOUNT_MESSAGE },
+          { status: 409 }
         );
       }
-      existingPendingUserId = created.data.user.id;
-    }
-
-    const linkResult = await admin.auth.admin.generateLink({
-      type: 'magiclink',
-      email: v.email,
-    });
-
-    const emailOtp = linkResult.data?.properties?.email_otp;
-    if (linkResult.error || !emailOtp) {
       return NextResponse.json(
-        { ok: false, code: 'OTP_GENERATION_FAILED', error: 'Could not generate a verification code. Please try again.' },
-        { status: 500 }
+        { ok: false, code: 'SIGNUP_FAILED', error: 'Could not initialize registration. Please try again.' },
+        { status: 400 }
       );
     }
-
-    await admin.auth.admin.updateUserById(existingPendingUserId, {
-      user_metadata: {
-        ...userMetadata,
-        otp_issued_at: Date.now(),
-      },
-    });
-
-    const emailPayload = buildOwnerOtpVerificationEmail(emailOtp);
-    const delivery = await sendEmailViaResend({
-      to: v.email,
-      subject: emailPayload.subject,
-      html: emailPayload.html,
-      text: emailPayload.text,
-    });
-
-    if (!delivery.ok) {
-      const isSandboxRestriction =
-        (delivery.status === 403 || delivery.status === 422) &&
-        /own email address|verify a domain/i.test(delivery.error ?? '');
-      return NextResponse.json(
-        {
-          ok: false,
-          code: isSandboxRestriction ? 'RESEND_SANDBOX_RESTRICTED' : 'EMAIL_DELIVERY_FAILED',
-          error: isSandboxRestriction
-            ? 'Email delivery is in Resend sandbox mode (onboarding@resend.dev). Verify a custom sending domain in Resend to send OTPs to external addresses.'
-            : 'Failed to send verification code via Resend. Please try again shortly.',
-        },
-        { status: isSandboxRestriction ? 403 : 502 }
-      );
-    }
-
-    return NextResponse.json(
-      {
-        ok: true,
-        verificationMode: 'otp',
-        otpLength: emailOtp.length,
-        maskedEmail: maskEmailAddress(v.email),
-        cooldownSeconds: 30,
-        message: "We've sent a verification code to your registered business email address.",
-      },
-      { status: 201 }
-    );
+    pendingUserId = created.data.user.id;
+    existingAppMeta = (created.data.user.app_metadata ?? {}) as Record<string, unknown>;
   }
 
-  // Native Supabase signInWithOtp fallback when Supabase Dashboard Custom SMTP handles delivery
-  const { error } = await supabase.auth.signInWithOtp({
-    email: v.email,
-    options: {
-      shouldCreateUser: true,
-      data: userMetadata,
+  const otpCode = generateFourDigitOtp();
+  const otpHash = hashOwnerOtp(pendingUserId, v.email, otpCode);
+  const now = Date.now();
+
+  const updateRes = await admin.auth.admin.updateUserById(pendingUserId, {
+    user_metadata: {
+      ...userMetadata,
+      otp_issued_at: now,
+    },
+    app_metadata: {
+      ...existingAppMeta,
+      otp_hash: otpHash,
+      otp_issued_at: now,
+      otp_expires_at: now + OWNER_OTP_TTL_MS,
+      otp_attempts: 0,
     },
   });
 
-  if (error) {
-    const rawDetail = `${error.code ?? ''} ${error.message ?? ''}`.toLowerCase();
-    if (error.status === 429 || rawDetail.includes('rate limit') || rawDetail.includes('too many')) {
-      return NextResponse.json(
-        { ok: false, code: 'RATE_LIMITED', error: RATE_LIMIT_MESSAGE },
-        { status: 429 }
-      );
-    }
-
+  if (updateRes.error) {
     return NextResponse.json(
-      { ok: false, code: 'SIGNUP_FAILED', error: 'Could not send email verification code right now.' },
-      { status: 400 }
+      { ok: false, code: 'OTP_GENERATION_FAILED', error: 'Could not generate a verification code. Please try again.' },
+      { status: 500 }
+    );
+  }
+
+  const emailPayload = buildOwnerOtpVerificationEmail(otpCode);
+  const delivery = await sendEmailViaResend({
+    to: v.email,
+    subject: emailPayload.subject,
+    html: emailPayload.html,
+    text: emailPayload.text,
+  });
+
+  if (!delivery.ok) {
+    const isSandboxRestriction =
+      (delivery.status === 403 || delivery.status === 422) &&
+      /own email address|verify a domain/i.test(delivery.error ?? '');
+    return NextResponse.json(
+      {
+        ok: false,
+        code: isSandboxRestriction ? 'RESEND_SANDBOX_RESTRICTED' : 'EMAIL_DELIVERY_FAILED',
+        error: isSandboxRestriction
+          ? 'Email delivery is in Resend sandbox mode. Verify a custom sending domain in Resend to send OTPs to external addresses.'
+          : 'Failed to send verification code via Resend. Please try again shortly.',
+      },
+      { status: isSandboxRestriction ? 403 : 502 }
     );
   }
 
@@ -255,10 +230,10 @@ export async function POST(request: NextRequest) {
     {
       ok: true,
       verificationMode: 'otp',
-      otpLength: 6,
+      otpLength: OWNER_OTP_LENGTH,
       maskedEmail: maskEmailAddress(v.email),
       cooldownSeconds: 30,
-      message: "We've sent a verification code to your registered business email address.",
+      message: "We've sent a 4-digit verification code to your registered business email address.",
     },
     { status: 201 }
   );

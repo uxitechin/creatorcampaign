@@ -4,6 +4,7 @@ import { isSupabaseConfigured } from '@promo/supabase';
 import { createServerSupabaseClient } from '@promo/supabase/server';
 import { createSupabaseAdminClient } from '@promo/supabase/admin';
 import { checkRateLimit, getClientIp, verifySameOriginRequest } from '@promo/supabase/security';
+import { OWNER_OTP_MAX_ATTEMPTS, verifyOwnerOtpHash } from '@/lib/owner-otp';
 
 const EXISTING_ACCOUNT_MESSAGE =
   'This email is already registered. Please sign in or use password recovery.';
@@ -41,7 +42,7 @@ export async function POST(request: NextRequest) {
       {
         ok: false,
         code: 'VALIDATION_ERROR',
-        error: parsed.error.issues[0]?.message || 'Enter a valid verification code.',
+        error: parsed.error.issues[0]?.message || 'Enter the 4-digit verification code.',
       },
       { status: 400 }
     );
@@ -49,7 +50,7 @@ export async function POST(request: NextRequest) {
 
   const { email, otp } = parsed.data;
 
-  const emailLimit = checkRateLimit(`owner-verify-otp:email:${email}`, 5, 10 * 60_000);
+  const emailLimit = checkRateLimit(`owner-verify-otp:email:${email}`, 8, 10 * 60_000);
   if (!emailLimit.allowed) {
     return NextResponse.json(
       {
@@ -71,10 +72,9 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Ensure email is not an already-active registered account before verifying OTP
   const [{ data: existingProfile }, { data: existingPub }] = await Promise.all([
     admin.from('profiles').select('id, is_active, role').eq('email', email).maybeSingle(),
-    admin.from('publisher_profiles').select('account_status').eq('work_email', email).maybeSingle(),
+    admin.from('publisher_profiles').select('user_id, account_status').eq('work_email', email).maybeSingle(),
   ]);
 
   if (
@@ -89,90 +89,133 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let otpIssuedAtMs: number | null = null;
-  if (existingProfile?.id) {
-    const { data: pendingAuth } = await admin.auth.admin.getUserById(existingProfile.id);
-    const rawIssued = pendingAuth?.user?.user_metadata?.otp_issued_at;
-    if (typeof rawIssued === 'number' && Number.isFinite(rawIssued)) {
-      otpIssuedAtMs = rawIssued;
-    }
-  }
-
-  let verifyResult = await supabase.auth.verifyOtp({
-    email,
-    token: otp,
-    type: 'email',
-  });
-
-  if (verifyResult.error || !verifyResult.data?.user) {
-    const signupFallback = await supabase.auth.verifyOtp({
-      email,
-      token: otp,
-      type: 'signup',
-    });
-    if (!signupFallback.error && signupFallback.data?.user) {
-      verifyResult = signupFallback;
-    }
-  }
-
-  if (verifyResult.error || !verifyResult.data?.user) {
-    const detail = `${verifyResult.error?.code ?? ''} ${verifyResult.error?.message ?? ''}`.toLowerCase();
-    if (verifyResult.error?.status === 429 || detail.includes('rate limit') || detail.includes('too many')) {
-      return NextResponse.json(
-        {
-          ok: false,
-          code: 'RATE_LIMITED',
-          remainingAttempts: 0,
-          error: 'Too many verification attempts. Please try again later.',
-        },
-        { status: 429 }
-      );
-    }
-
-    // Distinguish actual expired OTP window (default Supabase OTP validity 3600s) vs incorrect code
-    const isExpiredByAge =
-      otpIssuedAtMs !== null && Date.now() - otpIssuedAtMs > 55 * 60 * 1000;
-    const isExpired =
-      isExpiredByAge ||
-      (detail.includes('expired') && !detail.includes('is invalid'));
+  const pendingUserId = existingProfile?.id ?? existingPub?.user_id ?? null;
+  if (!pendingUserId) {
     return NextResponse.json(
       {
         ok: false,
-        code: isExpired ? 'EXPIRED_OTP' : 'INVALID_OTP',
-        remainingAttempts: emailLimit.remaining,
-        error: isExpired
-          ? 'Your verification code has expired. Request a new code.'
-          : 'Incorrect verification code',
+        code: 'INVALID_OTP',
+        remainingAttempts: OWNER_OTP_MAX_ATTEMPTS - 1,
+        error: 'Incorrect verification code',
       },
       { status: 400 }
     );
   }
 
-  // Re-verify confirmed auth status & pending registration state server-side
-  const { data: authLookup, error: authLookupError } = await admin.auth.admin.getUserById(
-    verifyResult.data.user.id
-  );
-  const confirmedUser = authLookup?.user;
-  if (authLookupError || !confirmedUser || !confirmedUser.email_confirmed_at) {
-    await supabase.auth.signOut().catch(() => null);
+  const { data: authLookup, error: authLookupErr } = await admin.auth.admin.getUserById(pendingUserId);
+  const pendingUser = authLookup?.user;
+  if (authLookupErr || !pendingUser) {
     return NextResponse.json(
       {
         ok: false,
-        code: 'EMAIL_NOT_CONFIRMED',
-        error: 'Email verification could not be confirmed. Request a new code.',
+        code: 'EXPIRED_OTP',
+        error: 'Your verification code has expired. Request a new code.',
       },
-      { status: 403 }
+      { status: 400 }
     );
   }
 
-  // Stamp verified pending state inside trusted user_metadata while preserving active SSR session for Step 3 password setup
-  const currentMeta = (confirmedUser.user_metadata ?? {}) as Record<string, unknown>;
-  await admin.auth.admin.updateUserById(confirmedUser.id, {
+  const appMeta = (pendingUser.app_metadata ?? {}) as Record<string, unknown>;
+  const userMeta = (pendingUser.user_metadata ?? {}) as Record<string, unknown>;
+  const storedHash = typeof appMeta.otp_hash === 'string' ? appMeta.otp_hash : '';
+  const expiresAt = typeof appMeta.otp_expires_at === 'number' ? appMeta.otp_expires_at : 0;
+  const attempts = typeof appMeta.otp_attempts === 'number' ? appMeta.otp_attempts : 0;
+
+  if (!storedHash || !expiresAt || Date.now() > expiresAt) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: 'EXPIRED_OTP',
+        remainingAttempts: 0,
+        error: 'Your verification code has expired. Request a new code.',
+      },
+      { status: 400 }
+    );
+  }
+
+  if (attempts >= OWNER_OTP_MAX_ATTEMPTS) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: 'RATE_LIMITED',
+        remainingAttempts: 0,
+        error: 'Too many failed verification attempts. Request a new 4-digit code.',
+      },
+      { status: 429 }
+    );
+  }
+
+  const isMatch = verifyOwnerOtpHash(pendingUser.id, email, otp, storedHash);
+  if (!isMatch) {
+    const nextAttempts = attempts + 1;
+    await admin.auth.admin.updateUserById(pendingUser.id, {
+      app_metadata: {
+        ...appMeta,
+        otp_attempts: nextAttempts,
+      },
+    });
+    const remaining = Math.max(0, OWNER_OTP_MAX_ATTEMPTS - nextAttempts);
+    return NextResponse.json(
+      {
+        ok: false,
+        code: remaining === 0 ? 'RATE_LIMITED' : 'INVALID_OTP',
+        remainingAttempts: remaining,
+        error:
+          remaining === 0
+            ? 'Maximum attempts reached. Please request a new 4-digit code.'
+            : 'Incorrect verification code',
+      },
+      { status: remaining === 0 ? 429 : 400 }
+    );
+  }
+
+  // Confirm auth user, wipe single-use OTP hash, and stamp OTP_VERIFIED in trusted metadata
+  const confirmUpdate = await admin.auth.admin.updateUserById(pendingUser.id, {
+    email_confirm: true,
     user_metadata: {
-      ...currentMeta,
+      ...userMeta,
       registration_state: 'OTP_VERIFIED',
     },
+    app_metadata: {
+      ...appMeta,
+      otp_hash: null,
+      otp_expires_at: null,
+      otp_attempts: 0,
+    },
   });
+
+  if (confirmUpdate.error) {
+    return NextResponse.json(
+      { ok: false, error: 'Could not finalize email verification. Please try again.' },
+      { status: 500 }
+    );
+  }
+
+  // Establish a genuine authenticated Supabase SSR session cookie for Step 3 password creation
+  const linkRes = await admin.auth.admin.generateLink({
+    type: 'magiclink',
+    email,
+  });
+
+  const hashedToken = linkRes.data?.properties?.hashed_token;
+  if (linkRes.error || !hashedToken) {
+    return NextResponse.json(
+      { ok: false, error: 'Could not initialize verified registration session.' },
+      { status: 500 }
+    );
+  }
+
+  const sessionRes = await supabase.auth.verifyOtp({
+    token_hash: hashedToken,
+    type: 'magiclink',
+  });
+
+  if (sessionRes.error || !sessionRes.data?.user || sessionRes.data.user.id !== pendingUser.id) {
+    return NextResponse.json(
+      { ok: false, error: 'Verification session could not be established. Please try again.' },
+      { status: 500 }
+    );
+  }
 
   return NextResponse.json({
     ok: true,

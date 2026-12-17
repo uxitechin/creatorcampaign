@@ -1,11 +1,16 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { ownerResendOtpSchema } from '@promo/validations';
 import { isSupabaseConfigured } from '@promo/supabase';
-import { createServerSupabaseClient } from '@promo/supabase/server';
 import { createSupabaseAdminClient } from '@promo/supabase/admin';
 import { checkRateLimit, getClientIp, verifySameOriginRequest } from '@promo/supabase/security';
 import { getSmtpConfigurationStatus, sendEmailViaResend } from '@promo/supabase/smtp';
 import { buildOwnerOtpVerificationEmail } from '@promo/supabase/email-templates';
+import {
+  OWNER_OTP_LENGTH,
+  OWNER_OTP_TTL_MS,
+  generateFourDigitOtp,
+  hashOwnerOtp,
+} from '@/lib/owner-otp';
 
 const EXISTING_ACCOUNT_MESSAGE =
   'This email is already registered. Please sign in or use password recovery.';
@@ -59,123 +64,113 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const admin = createSupabaseAdminClient();
   const smtpStatus = getSmtpConfigurationStatus();
-
-  if (admin) {
-    const [{ data: profileRow }, { data: pubRow }] = await Promise.all([
-      admin.from('profiles').select('id, is_active, role').eq('email', email).maybeSingle(),
-      admin.from('publisher_profiles').select('account_status').eq('work_email', email).maybeSingle(),
-    ]);
-
-    if (!profileRow) {
-      return NextResponse.json(
-        {
-          ok: false,
-          code: 'NOT_FOUND',
-          error: 'No pending registration found for this email. Please complete Step 1 first.',
-        },
-        { status: 404 }
-      );
-    }
-
-    if (
-      profileRow.is_active === true ||
-      profileRow.role === 'ADMIN' ||
-      profileRow.role === 'SUPER_ADMIN' ||
-      pubRow?.account_status === 'ACTIVE'
-    ) {
-      return NextResponse.json(
-        { ok: false, code: 'ACCOUNT_EXISTS', error: EXISTING_ACCOUNT_MESSAGE },
-        { status: 409 }
-      );
-    }
-
-    if (smtpStatus.resendConfigured) {
-      const linkResult = await admin.auth.admin.generateLink({
-        type: 'magiclink',
-        email,
-      });
-
-      const emailOtp = linkResult.data?.properties?.email_otp;
-      if (linkResult.error || !emailOtp) {
-        return NextResponse.json(
-          { ok: false, error: 'Could not generate a new verification code. Please try again.' },
-          { status: 500 }
-        );
-      }
-
-      if (linkResult.data?.user?.id) {
-        const currentMeta = (linkResult.data.user.user_metadata ?? {}) as Record<string, unknown>;
-        await admin.auth.admin.updateUserById(linkResult.data.user.id, {
-          user_metadata: { ...currentMeta, otp_issued_at: Date.now() },
-        });
-      }
-
-      const emailPayload = buildOwnerOtpVerificationEmail(emailOtp);
-      const delivery = await sendEmailViaResend({
-        to: email,
-        subject: emailPayload.subject,
-        html: emailPayload.html,
-        text: emailPayload.text,
-      });
-
-      if (!delivery.ok) {
-        const isSandboxRestriction =
-          (delivery.status === 403 || delivery.status === 422) &&
-          /own email address|verify a domain/i.test(delivery.error ?? '');
-        return NextResponse.json(
-          {
-            ok: false,
-            code: isSandboxRestriction ? 'RESEND_SANDBOX_RESTRICTED' : 'EMAIL_DELIVERY_FAILED',
-            error: 'Failed to resend verification email via Resend. Please try again later.',
-          },
-          { status: isSandboxRestriction ? 403 : 502 }
-        );
-      }
-
-      return NextResponse.json({
-        ok: true,
-        otpLength: emailOtp.length,
-        cooldownSeconds: 30,
-        message: 'A new verification code has been sent to your email.',
-      });
-    }
+  if (!smtpStatus.resendConfigured) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: 'EMAIL_SERVICE_UNCONFIGURED',
+        error: 'Email verification requires RESEND_API_KEY configured on the server.',
+      },
+      { status: 503 }
+    );
   }
 
-  const supabase = await createServerSupabaseClient();
-  if (!supabase) {
-    return NextResponse.json({ ok: false, error: 'Authentication client unavailable.' }, { status: 503 });
+  const admin = createSupabaseAdminClient();
+  if (!admin) {
+    return NextResponse.json({ ok: false, error: 'Authentication service unavailable.' }, { status: 503 });
   }
 
-  const { error } = await supabase.auth.signInWithOtp({
-    email,
-    options: { shouldCreateUser: false },
+  const [{ data: profileRow }, { data: pubRow }] = await Promise.all([
+    admin.from('profiles').select('id, is_active, role').eq('email', email).maybeSingle(),
+    admin.from('publisher_profiles').select('user_id, account_status').eq('work_email', email).maybeSingle(),
+  ]);
+
+  const userId = profileRow?.id ?? pubRow?.user_id ?? null;
+  if (!userId) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: 'NOT_FOUND',
+        error: 'No pending registration found for this email. Please complete Step 1 first.',
+      },
+      { status: 404 }
+    );
+  }
+
+  if (
+    profileRow?.is_active === true ||
+    profileRow?.role === 'ADMIN' ||
+    profileRow?.role === 'SUPER_ADMIN' ||
+    pubRow?.account_status === 'ACTIVE'
+  ) {
+    return NextResponse.json(
+      { ok: false, code: 'ACCOUNT_EXISTS', error: EXISTING_ACCOUNT_MESSAGE },
+      { status: 409 }
+    );
+  }
+
+  const { data: authLookup } = await admin.auth.admin.getUserById(userId);
+  if (!authLookup?.user) {
+    return NextResponse.json(
+      { ok: false, error: 'Pending registration session not found. Please start Step 1 again.' },
+      { status: 404 }
+    );
+  }
+
+  const otpCode = generateFourDigitOtp();
+  const otpHash = hashOwnerOtp(userId, email, otpCode);
+  const now = Date.now();
+  const currentMeta = (authLookup.user.user_metadata ?? {}) as Record<string, unknown>;
+  const currentAppMeta = (authLookup.user.app_metadata ?? {}) as Record<string, unknown>;
+
+  const updateRes = await admin.auth.admin.updateUserById(userId, {
+    user_metadata: {
+      ...currentMeta,
+      otp_issued_at: now,
+    },
+    app_metadata: {
+      ...currentAppMeta,
+      otp_hash: otpHash,
+      otp_issued_at: now,
+      otp_expires_at: now + OWNER_OTP_TTL_MS,
+      otp_attempts: 0,
+    },
   });
 
-  if (error) {
-    const rawDetail = `${error.code ?? ''} ${error.message ?? ''}`.toLowerCase();
-    if (error.status === 429 || rawDetail.includes('rate limit') || rawDetail.includes('too many')) {
-      return NextResponse.json(
-        {
-          ok: false,
-          code: 'RATE_LIMITED',
-          error: 'Registration emails are temporarily limited. Please try again later.',
-        },
-        { status: 429 }
-      );
-    }
-
+  if (updateRes.error) {
     return NextResponse.json(
-      { ok: false, error: 'Could not resend verification code right now.' },
-      { status: 400 }
+      { ok: false, error: 'Could not generate a new verification code. Please try again.' },
+      { status: 500 }
+    );
+  }
+
+  const emailPayload = buildOwnerOtpVerificationEmail(otpCode);
+  const delivery = await sendEmailViaResend({
+    to: email,
+    subject: emailPayload.subject,
+    html: emailPayload.html,
+    text: emailPayload.text,
+  });
+
+  if (!delivery.ok) {
+    const isSandboxRestriction =
+      (delivery.status === 403 || delivery.status === 422) &&
+      /own email address|verify a domain/i.test(delivery.error ?? '');
+    return NextResponse.json(
+      {
+        ok: false,
+        code: isSandboxRestriction ? 'RESEND_SANDBOX_RESTRICTED' : 'EMAIL_DELIVERY_FAILED',
+        error: 'Failed to resend verification email via Resend. Please try again later.',
+      },
+      { status: isSandboxRestriction ? 403 : 502 }
     );
   }
 
   return NextResponse.json({
     ok: true,
-    otpLength: 6,
+    otpLength: OWNER_OTP_LENGTH,
     cooldownSeconds: 30,
-    message: 'A new verification code has been sent to your email.',
+    message: 'A new 4-digit verification code has been sent to your email.',
   });
 }

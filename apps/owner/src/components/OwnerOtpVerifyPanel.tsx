@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Loader2, RefreshCw, Shield, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Loader2, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 
 interface OwnerOtpVerifyPanelProps {
@@ -15,17 +15,25 @@ interface OwnerOtpVerifyPanelProps {
 
 type VerifyVisualState = 'idle' | 'verifying' | 'success' | 'error' | 'expired';
 
+const CONVERGE_TRANSFORMS = [
+  'translate-x-[155%] scale-50 opacity-0 rounded-full',
+  'translate-x-[52%] scale-50 opacity-0 rounded-full',
+  '-translate-x-[52%] scale-50 opacity-0 rounded-full',
+  '-translate-x-[155%] scale-50 opacity-0 rounded-full',
+];
+
 export function OwnerOtpVerifyPanel({
   email,
   maskedEmail,
-  initialOtpLength = 6,
+  initialOtpLength = 4,
   initialCooldownSeconds = 30,
   onChangeEmail,
   onVerified,
 }: OwnerOtpVerifyPanelProps) {
-  const [otpLength, setOtpLength] = useState(initialOtpLength);
-  const [digits, setDigits] = useState<string[]>(() => Array(initialOtpLength).fill(''));
+  const otpLength = initialOtpLength === 4 ? 4 : 4;
+  const [digits, setDigits] = useState<string[]>(() => Array(otpLength).fill(''));
   const [visualState, setVisualState] = useState<VerifyVisualState>('idle');
+  const [errorMorphVisible, setErrorMorphVisible] = useState(false);
   const [resending, setResending] = useState(false);
   const [cooldown, setCooldown] = useState(initialCooldownSeconds);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -37,12 +45,16 @@ export function OwnerOtpVerifyPanel({
   const verifyLockRef = useRef(false);
   const resendLockRef = useRef(false);
   const transitionTimerRef = useRef<number | null>(null);
+  const errorMorphTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     inputRefs.current[0]?.focus();
     return () => {
       if (transitionTimerRef.current) {
         window.clearTimeout(transitionTimerRef.current);
+      }
+      if (errorMorphTimerRef.current) {
+        window.clearTimeout(errorMorphTimerRef.current);
       }
     };
   }, [otpLength]);
@@ -56,15 +68,96 @@ export function OwnerOtpVerifyPanel({
   }, [cooldown]);
 
   const codeValue = digits.join('');
-  const isComplete = codeValue.length === otpLength && /^\d+$/.test(codeValue);
+  const isComplete = codeValue.length === otpLength && /^\d{4}$/.test(codeValue);
   const isVerifying = visualState === 'verifying';
   const isSuccess = visualState === 'success';
   const isErrorState = visualState === 'error' || visualState === 'expired';
+  const isMorphed = isSuccess || (isErrorState && errorMorphVisible);
+
+  const submitVerify = async (explicitCode?: string) => {
+    const codeToCheck = explicitCode ?? codeValue;
+    if (
+      verifyLockRef.current ||
+      isVerifying ||
+      isSuccess ||
+      codeToCheck.length !== otpLength ||
+      !/^\d{4}$/.test(codeToCheck)
+    ) {
+      return;
+    }
+
+    if (errorMorphTimerRef.current) {
+      window.clearTimeout(errorMorphTimerRef.current);
+      errorMorphTimerRef.current = null;
+    }
+
+    verifyLockRef.current = true;
+    setErrorMorphVisible(false);
+    setVisualState('verifying');
+    setErrorMessage(null);
+    setInfoMessage(null);
+
+    try {
+      const response = await fetch('/api/auth/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, otp: codeToCheck }),
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        code?: string;
+        error?: string;
+        remainingAttempts?: number;
+        message?: string;
+      };
+
+      if (!response.ok || !payload.ok) {
+        const isExpired = payload.code === 'EXPIRED_OTP';
+        setVisualState(isExpired ? 'expired' : 'error');
+        setErrorMorphVisible(true);
+        setShakeTick((c) => c + 1);
+        setRemainingAttempts(
+          typeof payload.remainingAttempts === 'number' ? payload.remainingAttempts : null
+        );
+        const msg = isExpired
+          ? 'Your verification code has expired. Request a new code.'
+          : payload.error || 'Incorrect verification code';
+        setErrorMessage(msg);
+        toast.error(msg);
+
+        errorMorphTimerRef.current = window.setTimeout(() => {
+          setErrorMorphVisible(false);
+          inputRefs.current[otpLength - 1]?.focus();
+        }, 1250);
+        return;
+      }
+
+      setVisualState('success');
+      setRemainingAttempts(null);
+      setInfoMessage('Email Verified Successfully');
+      toast.success('Email Verified Successfully');
+      transitionTimerRef.current = window.setTimeout(() => {
+        onVerified();
+      }, 1150);
+    } catch {
+      setVisualState('error');
+      setErrorMorphVisible(true);
+      setShakeTick((c) => c + 1);
+      setErrorMessage('Network error while verifying your email. Please try again.');
+      errorMorphTimerRef.current = window.setTimeout(() => {
+        setErrorMorphVisible(false);
+      }, 1250);
+    } finally {
+      verifyLockRef.current = false;
+    }
+  };
 
   const handleDigitChange = (index: number, rawValue: string) => {
     if (isVerifying || isSuccess) return;
     const cleaned = rawValue.replace(/\D/g, '');
     setErrorMessage(null);
+    setErrorMorphVisible(false);
     if (visualState !== 'idle') setVisualState('idle');
 
     if (!cleaned) {
@@ -84,17 +177,24 @@ export function OwnerOtpVerifyPanel({
       setDigits(nextDigits);
       const focusIdx = Math.min(cleaned.length, otpLength - 1);
       inputRefs.current[focusIdx]?.focus();
+      const joined = nextDigits.join('');
+      if (joined.length === otpLength) {
+        void submitVerify(joined);
+      }
       return;
     }
 
-    setDigits((prev) => {
-      const next = [...prev];
-      next[index] = cleaned;
-      return next;
-    });
+    const nextDigits = [...digits];
+    nextDigits[index] = cleaned;
+    setDigits(nextDigits);
 
     if (index < otpLength - 1) {
       inputRefs.current[index + 1]?.focus();
+    } else {
+      const joined = nextDigits.join('');
+      if (joined.length === otpLength) {
+        void submitVerify(joined);
+      }
     }
   };
 
@@ -102,6 +202,7 @@ export function OwnerOtpVerifyPanel({
     if (isVerifying || isSuccess) return;
     if (e.key === 'Backspace') {
       setErrorMessage(null);
+      setErrorMorphVisible(false);
       if (visualState !== 'idle') setVisualState('idle');
       if (digits[index]) {
         setDigits((prev) => {
@@ -133,6 +234,7 @@ export function OwnerOtpVerifyPanel({
     const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, otpLength);
     if (!pasted) return;
     setErrorMessage(null);
+    setErrorMorphVisible(false);
     if (visualState !== 'idle') setVisualState('idle');
     const next = Array(otpLength).fill('');
     for (let i = 0; i < pasted.length; i += 1) {
@@ -141,59 +243,8 @@ export function OwnerOtpVerifyPanel({
     setDigits(next);
     const targetIdx = Math.min(pasted.length - 1, otpLength - 1);
     inputRefs.current[Math.max(0, targetIdx)]?.focus();
-  };
-
-  const submitVerify = async () => {
-    if (verifyLockRef.current || isVerifying || isSuccess || !isComplete) return;
-
-    verifyLockRef.current = true;
-    setVisualState('verifying');
-    setErrorMessage(null);
-    setInfoMessage(null);
-
-    try {
-      const response = await fetch('/api/auth/verify-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, otp: codeValue }),
-      });
-
-      const payload = (await response.json().catch(() => ({}))) as {
-        ok?: boolean;
-        code?: string;
-        error?: string;
-        remainingAttempts?: number;
-        message?: string;
-      };
-
-      if (!response.ok || !payload.ok) {
-        const isExpired = payload.code === 'EXPIRED_OTP';
-        setVisualState(isExpired ? 'expired' : 'error');
-        setShakeTick((c) => c + 1);
-        setRemainingAttempts(
-          typeof payload.remainingAttempts === 'number' ? payload.remainingAttempts : null
-        );
-        const msg = isExpired
-          ? 'Your verification code has expired. Request a new code.'
-          : payload.error || 'Incorrect verification code';
-        setErrorMessage(msg);
-        toast.error(msg);
-        return;
-      }
-
-      setVisualState('success');
-      setRemainingAttempts(null);
-      setInfoMessage('Email Verified Successfully');
-      toast.success('Email Verified Successfully');
-      transitionTimerRef.current = window.setTimeout(() => {
-        onVerified();
-      }, 900);
-    } catch {
-      setVisualState('error');
-      setShakeTick((c) => c + 1);
-      setErrorMessage('Network error while verifying your email. Please try again.');
-    } finally {
-      verifyLockRef.current = false;
+    if (pasted.length === otpLength) {
+      void submitVerify(pasted);
     }
   };
 
@@ -205,10 +256,16 @@ export function OwnerOtpVerifyPanel({
   const handleResend = async () => {
     if (resendLockRef.current || resending || cooldown > 0 || isVerifying || isSuccess) return;
 
+    if (errorMorphTimerRef.current) {
+      window.clearTimeout(errorMorphTimerRef.current);
+      errorMorphTimerRef.current = null;
+    }
+
     resendLockRef.current = true;
     setResending(true);
     setErrorMessage(null);
     setInfoMessage(null);
+    setErrorMorphVisible(false);
     setRemainingAttempts(null);
 
     try {
@@ -220,7 +277,6 @@ export function OwnerOtpVerifyPanel({
 
       const payload = (await response.json().catch(() => ({}))) as {
         ok?: boolean;
-        otpLength?: number;
         cooldownSeconds?: number;
         retryAfterSeconds?: number;
         error?: string;
@@ -237,13 +293,11 @@ export function OwnerOtpVerifyPanel({
         return;
       }
 
-      const nextLen = payload.otpLength && payload.otpLength >= 6 ? payload.otpLength : otpLength;
-      setOtpLength(nextLen);
-      setDigits(Array(nextLen).fill(''));
+      setDigits(Array(otpLength).fill(''));
       setVisualState('idle');
       setCooldown(payload.cooldownSeconds ?? 30);
-      setInfoMessage(payload.message || 'A fresh verification code has been sent.');
-      toast.success('New verification code sent!');
+      setInfoMessage(payload.message || 'A new 4-digit verification code has been sent.');
+      toast.success('New 4-digit verification code sent!');
       inputRefs.current[0]?.focus();
     } catch {
       setErrorMessage('Network error while resending verification code.');
@@ -255,54 +309,7 @@ export function OwnerOtpVerifyPanel({
 
   return (
     <div className="otp-step-enter mt-6 space-y-5">
-      {/* Animated Shield Banner */}
-      <div
-        className={`relative overflow-hidden rounded-2xl border p-5 text-center transition-all duration-300 ${
-          isSuccess
-            ? 'bg-emerald-50/90 border-emerald-200 shadow-[0_12px_28px_rgba(16,185,129,0.16)]'
-            : isErrorState
-            ? 'bg-rose-50/90 border-rose-200 shadow-[0_12px_28px_rgba(225,29,72,0.12)]'
-            : 'bg-gradient-to-b from-[#FFF4EB] to-[#FFFAF6] border-[#F3D8C6] shadow-[0_12px_28px_rgba(241,90,36,0.10)]'
-        }`}
-      >
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute -top-10 left-1/2 h-24 w-44 -translate-x-1/2 rounded-full blur-2xl transition-colors duration-300 ${
-            isSuccess
-              ? 'bg-emerald-400/25'
-              : isErrorState
-              ? 'bg-rose-400/20'
-              : 'bg-[#F15A24]/20'
-          }`}
-        />
-
-        <div
-          className={`relative mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl text-white transition-all duration-300 ${
-            isSuccess
-              ? 'bg-emerald-600 shadow-[0_8px_20px_rgba(5,150,105,0.32)] scale-105'
-              : isErrorState
-              ? 'bg-rose-600 shadow-[0_8px_20px_rgba(225,29,72,0.28)]'
-              : 'bg-gradient-to-br from-[#FF7A45] to-[#F15A24] shadow-[0_8px_20px_rgba(241,90,36,0.32)]'
-          }`}
-        >
-          {isVerifying ? (
-            <Loader2 className="h-6 w-6 animate-spin" />
-          ) : isSuccess ? (
-            <svg viewBox="0 0 24 24" className="h-7 w-7 fill-none stroke-white stroke-[2.5]" aria-hidden="true">
-              <path
-                d="M5 13l4 4L19 7"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="otp-check-path"
-              />
-            </svg>
-          ) : isErrorState ? (
-            <ShieldAlert className="h-6 w-6" />
-          ) : (
-            <Shield className="h-6 w-6" />
-          )}
-        </div>
-
+      <div className="rounded-2xl border border-[#F3D8C6] bg-gradient-to-b from-[#FFF4EB] to-[#FFFAF6] px-5 py-4 text-center shadow-[0_10px_24px_rgba(241,90,36,0.08)]">
         <h2 className="text-lg font-extrabold text-[#1F1A17]">
           {isSuccess ? 'Email Verified Successfully' : 'Verify Your Business Email'}
         </h2>
@@ -311,7 +318,7 @@ export function OwnerOtpVerifyPanel({
             'Preparing your secure password setup step...'
           ) : (
             <>
-              We&apos;ve sent a {otpLength === 6 ? 'six-digit' : `${otpLength}-digit`} verification code to{' '}
+              We&apos;ve sent a 4-digit verification code to{' '}
               <span className="inline-block rounded-full bg-white/90 px-2.5 py-0.5 font-extrabold text-[#25211E] ring-1 ring-[#E6D4C6]">
                 {maskedEmail}
               </span>
@@ -344,44 +351,94 @@ export function OwnerOtpVerifyPanel({
         </div>
       ) : null}
 
-      <form onSubmit={handleFormSubmit} className="space-y-4">
+      <form onSubmit={handleFormSubmit} className="space-y-5">
         <div>
           <label className="block text-center text-xs font-bold text-[#433A34] mb-3">
-            Enter the {otpLength === 6 ? '6-digit' : `${otpLength}-digit`} verification code
+            Enter the 4-digit verification code
           </label>
-          <div
-            key={shakeTick}
-            className={`flex items-center justify-center gap-1.5 sm:gap-2 ${
-              isErrorState && shakeTick > 0 ? 'otp-error-shake' : ''
-            }`}
-          >
-            {digits.map((digit, idx) => (
-              <input
-                key={idx}
-                ref={(el) => {
-                  inputRefs.current[idx] = el;
-                }}
-                type="text"
-                inputMode="numeric"
-                autoComplete={idx === 0 ? 'one-time-code' : 'off'}
-                maxLength={otpLength}
-                disabled={isVerifying || isSuccess}
-                value={digit}
-                onChange={(e) => handleDigitChange(idx, e.target.value)}
-                onKeyDown={(e) => handleKeyDown(idx, e)}
-                onPaste={handlePaste}
-                aria-label={`Verification digit ${idx + 1}`}
-                className={`clay-input h-12 w-10 sm:w-11 text-center text-lg font-extrabold text-[#25211E] transition-all duration-150 focus:outline-none ${
-                  digit ? 'otp-digit-pop' : ''
-                } ${
-                  isSuccess
-                    ? '!border-emerald-500 !bg-emerald-50/70'
-                    : isErrorState
-                    ? '!border-rose-500 !bg-rose-50/60'
-                    : 'focus:!border-[#F15A24] focus:ring-2 focus:ring-[#F15A24]/25'
-                }`}
-              />
-            ))}
+
+          {/* 4-Digit Input Row that morphs into Green Circle Tick (true) or Red Circle X (false) */}
+          <div className="relative flex min-h-[76px] items-center justify-center">
+            <div
+              key={shakeTick}
+              className={`flex items-center justify-center gap-3 ${
+                isErrorState && shakeTick > 0 ? 'otp-error-shake' : ''
+              }`}
+            >
+              {digits.map((digit, idx) => (
+                <input
+                  key={idx}
+                  ref={(el) => {
+                    inputRefs.current[idx] = el;
+                  }}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete={idx === 0 ? 'one-time-code' : 'off'}
+                  maxLength={otpLength}
+                  disabled={isVerifying || isSuccess}
+                  value={digit}
+                  onChange={(e) => handleDigitChange(idx, e.target.value)}
+                  onKeyDown={(e) => handleKeyDown(idx, e)}
+                  onPaste={handlePaste}
+                  aria-label={`Verification digit ${idx + 1}`}
+                  className={`clay-input h-14 w-13 sm:h-15 sm:w-14 text-center text-2xl font-extrabold text-[#25211E] transition-all duration-300 ease-out focus:outline-none ${
+                    digit && !isMorphed ? 'otp-digit-pop' : ''
+                  } ${
+                    isMorphed
+                      ? `${CONVERGE_TRANSFORMS[idx]} pointer-events-none ${
+                          isSuccess
+                            ? '!border-emerald-500 !bg-emerald-500/20'
+                            : '!border-rose-500 !bg-rose-500/20'
+                        }`
+                      : isErrorState
+                      ? '!border-rose-500 !bg-rose-50/70'
+                      : 'focus:!border-[#F15A24] focus:ring-2 focus:ring-[#F15A24]/25'
+                  }`}
+                />
+              ))}
+            </div>
+
+            {isSuccess ? (
+              <div
+                aria-label="Verification succeeded"
+                className="otp-circle-reveal absolute inset-0 mx-auto my-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-600 shadow-[0_12px_28px_rgba(5,150,105,0.36)] ring-4 ring-emerald-200"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  className="h-8 w-8 fill-none stroke-white stroke-[2.8]"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M5 13l4 4L19 7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="otp-check-path"
+                  />
+                </svg>
+              </div>
+            ) : isErrorState && errorMorphVisible ? (
+              <div
+                aria-label="Incorrect verification code"
+                className="otp-circle-reveal absolute inset-0 mx-auto my-auto flex h-16 w-16 items-center justify-center rounded-full bg-rose-600 shadow-[0_12px_28px_rgba(225,29,72,0.34)] ring-4 ring-rose-200"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  className="h-8 w-8 fill-none stroke-white stroke-[2.8]"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M6 6l12 12"
+                    strokeLinecap="round"
+                    className="otp-x-path-1"
+                  />
+                  <path
+                    d="M18 6L6 18"
+                    strokeLinecap="round"
+                    className="otp-x-path-2"
+                  />
+                </svg>
+              </div>
+            ) : null}
           </div>
         </div>
 
@@ -396,12 +453,10 @@ export function OwnerOtpVerifyPanel({
             </>
           ) : isSuccess ? (
             <>
-              <ShieldCheck className="h-4 w-4" /> Email Verified Successfully
+              <CheckCircle2 className="h-4 w-4" /> Email Verified Successfully
             </>
           ) : (
-            <>
-              <ShieldCheck className="h-4 w-4" /> Verify Email
-            </>
+            'Verify 4-Digit Code'
           )}
         </button>
       </form>

@@ -45,7 +45,7 @@ export function getSmtpConfigurationStatus(): SmtpConfigurationStatus {
   const smtpUser = process.env.SMTP_USER?.trim() || '';
   const smtpPass = process.env.SMTP_PASS?.trim() || '';
   const fromEmail =
-    process.env.SMTP_FROM_EMAIL?.trim() || 'CREATORS CAMPAIGN <no-reply@creatorscampaign.in>';
+    process.env.SMTP_FROM_EMAIL?.trim() || 'CREATORS CAMPAIGN <noreply@creatorcampaign.in>';
 
   const resendConfigured = Boolean(resendApiKey);
   const customSmtpEnvConfigured = Boolean(smtpHost && smtpUser && smtpPass);
@@ -79,7 +79,7 @@ export async function sendEmailViaResend(payload: SendEmailPayload): Promise<Sen
   }
 
   const fromEmail =
-    process.env.SMTP_FROM_EMAIL?.trim() || 'CREATORS CAMPAIGN <onboarding@resend.dev>';
+    process.env.SMTP_FROM_EMAIL?.trim() || 'CREATORS CAMPAIGN <noreply@creatorcampaign.in>';
 
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',

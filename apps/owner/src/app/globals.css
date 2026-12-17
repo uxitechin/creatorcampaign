@@ -149,6 +149,30 @@
   }
 }
 
+@keyframes otpCircleReveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.45);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes otpXDraw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
 .otp-step-enter {
   animation: otpCardEnter 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -161,10 +185,26 @@
   animation: otpErrorShake 360ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
 }
 
+.otp-circle-reveal {
+  animation: otpCircleReveal 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 .otp-check-path {
   stroke-dasharray: 32;
   stroke-dashoffset: 0;
-  animation: otpCheckDraw 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: otpCheckDraw 420ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+}
+
+.otp-x-path-1 {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: otpXDraw 220ms cubic-bezier(0.22, 1, 0.36, 1) 100ms forwards;
+}
+
+.otp-x-path-2 {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: otpXDraw 220ms cubic-bezier(0.22, 1, 0.36, 1) 240ms forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -175,8 +215,12 @@
   .otp-step-enter,
   .otp-digit-pop,
   .otp-error-shake,
-  .otp-check-path {
+  .otp-circle-reveal,
+  .otp-check-path,
+  .otp-x-path-1,
+  .otp-x-path-2 {
     animation: none !important;
+    stroke-dashoffset: 0 !important;
     transform: none !important;
   }
 }

@@ -450,7 +450,7 @@ export const ownerVerifyOtpSchema = z.object({
   otp: z
     .string()
     .trim()
-    .regex(/^\d{6,8}$/, 'Enter the full numeric verification code'),
+    .regex(/^\d{4}$/, 'Enter the 4-digit verification code'),
 });
 
 export const ownerResendOtpSchema = z.object({
