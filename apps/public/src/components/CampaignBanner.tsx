@@ -1,11 +1,13 @@
 import React from 'react';
 import type { PromotionType, SocialPlatform } from '@promo/shared-types';
+import { formatPromotionLabel } from '@promo/shared-ui';
 import { Camera, Coffee, Cpu, HeartPulse, MapPin, ShoppingBag } from 'lucide-react';
 
 interface CampaignBannerProps {
   category: string;
   platform: SocialPlatform;
   promotionType: PromotionType;
+  customPromotionType?: string | null;
   location: string;
   compact?: boolean;
 }
@@ -64,6 +66,7 @@ export function CampaignBanner({
   category,
   platform,
   promotionType,
+  customPromotionType,
   location,
   compact = false,
 }: CampaignBannerProps) {
@@ -93,7 +96,7 @@ export function CampaignBanner({
             {platform === 'BOTH' ? 'IG + YouTube' : platform}
           </span>
           <span className="rounded-full bg-[#1F1A17]/85 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-white">
-            {promotionType}
+            {formatPromotionLabel(promotionType, customPromotionType)}
           </span>
         </div>
 

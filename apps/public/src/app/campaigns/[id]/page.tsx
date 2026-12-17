@@ -3,7 +3,13 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { fetchPublicCampaignById } from '@/lib/public-queries';
 import { PublicRealtimeBridge } from '@/components/PublicRealtimeBridge';
-import { LegoPressButton, formatCurrency, formatShortDate } from '@promo/shared-ui';
+import {
+  LegoPressButton,
+  formatBudgetModeLabel,
+  formatBudgetSummary,
+  formatPromotionLabel,
+  formatShortDate,
+} from '@promo/shared-ui';
 import { CampaignBanner } from '@/components/CampaignBanner';
 import {
   ArrowLeft,
@@ -46,6 +52,7 @@ export default async function CampaignDetailsPage({
           category={campaign.category}
           platform={campaign.platform}
           promotionType={campaign.promotionType}
+          customPromotionType={campaign.customPromotionType}
           location={campaign.location}
         />
 
@@ -55,8 +62,11 @@ export default async function CampaignDetailsPage({
               <span className="rounded-full bg-[#FFE6D9] px-3 py-1 text-[11px] font-extrabold text-[#C93B1B]">
                 {campaign.category}
               </span>
+              <span className="rounded-full bg-[#FFF2E6] px-3 py-1 text-[11px] font-extrabold text-[#D94524]">
+                {formatPromotionLabel(campaign.promotionType, campaign.customPromotionType)}
+              </span>
               <span className="rounded-full bg-[#E5F9F1] px-3 py-1 text-[11px] font-extrabold text-[#0A7D53]">
-                {campaign.budgetMode === 'FIXED' ? 'Fixed Budget' : 'Negotiable Budget'}
+                {formatBudgetModeLabel(campaign.budgetMode)}
               </span>
             </div>
             <h1 className="mt-3 text-2xl sm:text-3xl font-extrabold tracking-tight text-[#1F1A17]">
@@ -68,9 +78,11 @@ export default async function CampaignDetailsPage({
           </div>
 
           <div className="clay-inset px-5 py-3.5 text-left md:text-right shrink-0">
-            <span className="block text-[11px] font-bold text-[#665951]">Campaign Budget</span>
+            <span className="block text-[11px] font-bold text-[#665951]">
+              {formatBudgetModeLabel(campaign.budgetMode)}
+            </span>
             <span className="block text-2xl font-extrabold text-[#0A7D53]">
-              {formatCurrency(campaign.budget)}
+              {formatBudgetSummary(campaign)}
             </span>
           </div>
         </div>
@@ -135,14 +147,39 @@ export default async function CampaignDetailsPage({
           </div>
         </div>
 
+        {campaign.requirements && campaign.requirements.length > 0 ? (
+          <div className="clay-inset p-5 space-y-2.5">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-[#D94524]">
+              Application Requirements ({campaign.requirements.length})
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {campaign.requirements.map((req) => (
+                <span
+                  key={req.id}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[11px] font-bold text-[#1F1A17] ring-1 ring-[#E7D9CD]"
+                >
+                  {req.title}
+                  {req.isRequired ? (
+                    <span className="text-[#D94524]">*</span>
+                  ) : (
+                    <span className="text-[10px] font-semibold text-[#847267]">(Optional)</span>
+                  )}
+                </span>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
         {/* Desktop CTA Card */}
         <div className="clay-card-sm p-5 sm:p-6 hidden sm:flex items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-sm font-extrabold text-[#1F1A17]">
               <CheckCircle2 className="h-4 w-4 text-[#0F9D6E]" />
               {campaign.budgetMode === 'FIXED'
-                ? `Fixed Payout: ${formatCurrency(campaign.budget)} (Acceptance required)`
-                : `Negotiable Budget around ${formatCurrency(campaign.budget)} (Propose your fee)`}
+                ? `Fixed Payout: ${formatBudgetSummary(campaign)} (Acceptance required)`
+                : campaign.budgetMode === 'NEGOTIABLE'
+                ? `Negotiable Budget: ${formatBudgetSummary(campaign)} (Propose your fee)`
+                : "Compensation will be determined based on the creator's social media audience and profile."}
             </div>
             <p className="text-xs text-[#665951]">
               No login required. Your submission goes directly to {campaign.businessName}.
@@ -164,10 +201,10 @@ export default async function CampaignDetailsPage({
         <div className="mx-auto flex max-w-lg items-center justify-between gap-3">
           <div>
             <span className="block text-[10px] font-bold text-[#665951]">
-              {campaign.budgetMode === 'FIXED' ? 'Fixed Budget' : 'Negotiable'}
+              {formatBudgetModeLabel(campaign.budgetMode)}
             </span>
             <span className="text-base font-extrabold text-[#0A7D53]">
-              {formatCurrency(campaign.budget)}
+              {formatBudgetSummary(campaign)}
             </span>
           </div>
           <LegoPressButton

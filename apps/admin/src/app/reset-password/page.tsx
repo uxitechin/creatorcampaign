@@ -4,8 +4,8 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createBrowserSupabaseClient } from '@promo/supabase';
-import { UxitechAttribution } from '@promo/shared-ui';
-import { ShieldCheck, Lock, ArrowRight, CheckCircle2 } from 'lucide-react';
+import { BrandMark, UxitechAttribution } from '@promo/shared-ui';
+import { Lock, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 export default function AdminResetPasswordPage() {
@@ -58,8 +58,8 @@ export default function AdminResetPasswordPage() {
     <div className="flex min-h-[calc(100vh-3rem)] items-center justify-center px-4 py-12">
       <div className="neu-surface w-full max-w-md p-8 space-y-6">
         <div className="text-center">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-600 text-white shadow-[6px_6px_14px_rgba(79,70,229,0.3),-4px_-4px_10px_#ffffff]">
-            <ShieldCheck className="h-7 w-7" />
+          <div className="mx-auto flex justify-center">
+            <BrandMark size="lg" variant="full" />
           </div>
           <h1 className="mt-4 text-2xl font-extrabold text-slate-900">Set Admin Password</h1>
           <p className="mt-1 text-xs font-medium text-slate-600">

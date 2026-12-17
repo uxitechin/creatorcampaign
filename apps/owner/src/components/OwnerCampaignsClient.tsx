@@ -2,7 +2,13 @@
 
 import React, { useState } from 'react';
 import type { Campaign, CampaignStatus } from '@promo/shared-types';
-import { OwnerActionButton, formatCurrency, formatShortDate } from '@promo/shared-ui';
+import {
+  BrandMark,
+  OwnerActionButton,
+  formatBudgetSummary,
+  formatPromotionLabel,
+  formatShortDate,
+} from '@promo/shared-ui';
 import { PlusCircle, Eye, Users } from 'lucide-react';
 
 const STATUS_TABS: Array<{ key: 'ALL' | CampaignStatus; label: string }> = [
@@ -58,10 +64,15 @@ export function OwnerCampaignsClient({ campaigns }: { campaigns: Campaign[] }) {
       </div>
 
       {filtered.length === 0 ? (
-        <div className="clay-card p-12 text-center text-xs font-semibold text-[#665951]">
-          {campaigns.length === 0
-            ? 'You have not created any campaigns yet. Click Create Campaign to submit your first brief.'
-            : `No campaigns in the ${statusFilter.replace('_', ' ')} status.`}
+        <div className="clay-card p-12 text-center text-xs font-semibold text-[#665951] space-y-3">
+          <div className="flex justify-center">
+            <BrandMark size="md" variant="full" />
+          </div>
+          <p>
+            {campaigns.length === 0
+              ? 'You have not created any campaigns yet. Click Create Campaign to submit your first brief.'
+              : `No campaigns in the ${statusFilter.replace('_', ' ')} status.`}
+          </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -70,7 +81,7 @@ export function OwnerCampaignsClient({ campaigns }: { campaigns: Campaign[] }) {
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="rounded-full bg-[#FFE6D9] px-3 py-1 text-[11px] font-extrabold text-[#C93B1B]">
-                    {camp.platform} · {camp.promotionType}
+                    {camp.platform} · {formatPromotionLabel(camp.promotionType, camp.customPromotionType)}
                   </span>
                   <span className="rounded-full bg-[#E5F9F1] px-2.5 py-0.5 text-[10px] font-extrabold text-[#0A7D53]">
                     {camp.status.replace('_', ' ')}
@@ -83,7 +94,7 @@ export function OwnerCampaignsClient({ campaigns }: { campaigns: Campaign[] }) {
                 <div className="clay-inset mt-4 grid grid-cols-3 gap-2 p-3 text-xs">
                   <div>
                     <span className="text-[10px] font-semibold text-[#665951] block">Budget</span>
-                    <strong className="text-[#0A7D53]">{formatCurrency(camp.budget)}</strong>
+                    <strong className="text-[#0A7D53]">{formatBudgetSummary(camp)}</strong>
                   </div>
                   <div>
                     <span className="text-[10px] font-semibold text-[#665951] block">Slots</span>

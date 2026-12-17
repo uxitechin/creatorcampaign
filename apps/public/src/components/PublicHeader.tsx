@@ -21,7 +21,7 @@ export function PublicHeader() {
     <header className="sticky top-0 z-40 border-b border-white/80 bg-[#FBF6F1]/90 backdrop-blur-md">
       <div className="mx-auto flex h-16 sm:h-18 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
         <Link href="/" className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          <BrandMark size="md" tone="orange" />
+          <BrandMark size="md" variant="compact" />
           <div className="min-w-0">
             <span className="block text-base font-extrabold tracking-tight text-[#1F1A17] truncate">
               CREATORS CAMPAIGN

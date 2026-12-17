@@ -26,3 +26,43 @@ export function formatShortDate(dateInput: string): string {
   if (Number.isNaN(parsed.getTime())) return dateInput;
   return `${MONTHS[parsed.getUTCMonth()]} ${String(parsed.getUTCDate()).padStart(2, '0')}, ${parsed.getUTCFullYear()}`;
 }
+
+export function formatPromotionLabel(
+  promotionType: string,
+  customPromotionType?: string | null
+): string {
+  const upper = String(promotionType ?? '').toUpperCase();
+  if (upper === 'CUSTOM' && customPromotionType?.trim()) {
+    return customPromotionType.trim();
+  }
+  if (upper === 'PRODUCT') return 'Product';
+  if (upper === 'BARTER') return 'Barter';
+  if (upper === 'HYBRID') return 'Hybrid';
+  if (upper === 'CUSTOM') return 'Custom';
+  return 'Paid';
+}
+
+export function formatBudgetModeLabel(budgetMode: string): string {
+  const upper = String(budgetMode ?? '').toUpperCase();
+  if (upper === 'NEGOTIABLE') return 'Negotiable Budget';
+  if (upper === 'PROFILE_BASED') return 'Budget Based on Profile';
+  return 'Fixed Budget';
+}
+
+export function formatBudgetSummary(campaign: {
+  budget: number;
+  budgetMax?: number | null;
+  budgetMode: string;
+}): string {
+  const upper = String(campaign.budgetMode ?? '').toUpperCase();
+  if (upper === 'PROFILE_BASED') {
+    return 'Based on Profile';
+  }
+  if (upper === 'NEGOTIABLE') {
+    if (campaign.budgetMax && campaign.budgetMax > campaign.budget && campaign.budget > 0) {
+      return `${formatCurrency(campaign.budget)} – ${formatCurrency(campaign.budgetMax)}`;
+    }
+    return campaign.budget > 0 ? `${formatCurrency(campaign.budget)}+` : 'Negotiable';
+  }
+  return formatCurrency(campaign.budget);
+}

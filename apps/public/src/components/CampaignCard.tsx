@@ -1,7 +1,12 @@
 import React from 'react';
 import Link from 'next/link';
 import type { Campaign } from '@promo/shared-types';
-import { LegoPressButton, formatCurrency, formatShortDate } from '@promo/shared-ui';
+import {
+  LegoPressButton,
+  formatBudgetModeLabel,
+  formatBudgetSummary,
+  formatShortDate,
+} from '@promo/shared-ui';
 import { CampaignBanner } from './CampaignBanner';
 import { Calendar, Users } from 'lucide-react';
 
@@ -15,6 +20,7 @@ export function CampaignCard({ campaign }: { campaign: Campaign }) {
           category={campaign.category}
           platform={campaign.platform}
           promotionType={campaign.promotionType}
+          customPromotionType={campaign.customPromotionType}
           location={campaign.location}
           compact
         />
@@ -30,10 +36,10 @@ export function CampaignCard({ campaign }: { campaign: Campaign }) {
           </div>
           <div className="shrink-0 text-right">
             <span className="block text-base font-extrabold text-[#0A7D53]">
-              {formatCurrency(campaign.budget)}
+              {formatBudgetSummary(campaign)}
             </span>
             <span className="block text-[10px] font-extrabold uppercase text-[#665951]">
-              {campaign.budgetMode === 'FIXED' ? 'Fixed' : 'Negotiable'}
+              {formatBudgetModeLabel(campaign.budgetMode)}
             </span>
           </div>
         </div>

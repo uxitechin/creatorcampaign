@@ -2,17 +2,22 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import type { CampaignCategory } from '@promo/shared-types';
 import { createCampaignSchema } from '@promo/validations';
 import { isSupabaseConfigured } from '@promo/supabase';
 import { DisconnectedNoticeModal, OwnerActionButton } from '@promo/shared-ui';
-import { PlusCircle, Save, Send } from 'lucide-react';
+import { Info, PlusCircle, Save, Send } from 'lucide-react';
 import { toast } from 'sonner';
+import {
+  CampaignRequirementsBuilder,
+  type EditableRequirement,
+} from './CampaignRequirementsBuilder';
 
-type CreateCampaignValues = z.infer<typeof createCampaignSchema>;
+type CreateCampaignInput = z.input<typeof createCampaignSchema>;
+type CreateCampaignOutput = z.output<typeof createCampaignSchema>;
 
 export function CreateCampaignClient({
   defaultBusinessName,
@@ -30,13 +35,17 @@ export function CreateCampaignClient({
   const [noticeAction, setNoticeAction] = useState('Submit Campaign');
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [requirements, setRequirements] = useState<EditableRequirement[]>([]);
+  const [reqErrors, setReqErrors] = useState<Record<number, string>>({});
   const supabaseConnected = isSupabaseConfigured();
 
   const {
     register,
+    control,
     handleSubmit,
+    setValue,
     formState: { errors },
-  } = useForm<CreateCampaignValues>({
+  } = useForm<CreateCampaignInput, unknown, CreateCampaignOutput>({
     resolver: zodResolver(createCampaignSchema),
     defaultValues: {
       title: '',
@@ -45,8 +54,10 @@ export function CreateCampaignClient({
       description: '',
       platform: 'INSTAGRAM',
       promotionType: 'PAID',
+      customPromotionType: '',
       location: '',
       budget: 8000,
+      budgetMax: null,
       budgetMode: 'FIXED',
       requiredInfluencerCount: 5,
       startDate: defaultStartDate,
@@ -54,17 +65,65 @@ export function CreateCampaignClient({
       requiredTimings: 'Evenings 5:00 PM - 8:00 PM IST',
       specialInstructions: '',
       additionalInformation: '',
+      requirements: [],
     },
   });
 
-  const submitCampaign = async (values: CreateCampaignValues, saveAsDraft: boolean) => {
+  const promotionType = useWatch({ control, name: 'promotionType' });
+  const budgetMode = useWatch({ control, name: 'budgetMode' });
+
+  const validateBuilderRequirements = (): { ok: boolean; normalized: EditableRequirement[] } => {
+    const nextErrors: Record<number, string> = {};
+    const normalized = requirements.map((req, idx) => {
+      const cleanTitle = req.title.trim();
+      const cleanOpts = Array.from(new Set(req.options.map((o) => o.trim()).filter(Boolean)));
+      if (cleanTitle.length < 2) {
+        nextErrors[idx] = 'Enter a requirement title (minimum 2 characters) or delete this card.';
+      } else if (
+        (req.inputType === 'SINGLE_SELECT' || req.inputType === 'MULTI_SELECT') &&
+        cleanOpts.length < 2
+      ) {
+        nextErrors[idx] = 'Add at least 2 distinct options for this select field.';
+      }
+      return {
+        ...req,
+        title: cleanTitle,
+        description: req.description.trim(),
+        options: cleanOpts,
+        displayOrder: idx,
+      };
+    });
+
+    setReqErrors(nextErrors);
+    return { ok: Object.keys(nextErrors).length === 0, normalized };
+  };
+
+  const submitCampaign = async (values: CreateCampaignOutput, saveAsDraft: boolean) => {
     const label = saveAsDraft ? 'Save Campaign Draft' : 'Submit Campaign for Approval';
     setServerError(null);
+
+    const reqCheck = validateBuilderRequirements();
+    if (!reqCheck.ok) {
+      toast.error('Please review your custom campaign requirements.');
+      return;
+    }
+
+    const payload = {
+      ...values,
+      customPromotionType: values.promotionType === 'CUSTOM' ? values.customPromotionType.trim() : '',
+      budget: values.budgetMode === 'PROFILE_BASED' ? 0 : values.budget,
+      budgetMax:
+        values.budgetMode === 'NEGOTIABLE' && values.budgetMax && values.budgetMax > 0
+          ? values.budgetMax
+          : null,
+      requirements: reqCheck.normalized,
+      saveAsDraft,
+    };
 
     if (!supabaseConnected) {
       setNoticeAction(label);
       setNoticeOpen(true);
-      toast.info('Campaign validated cleanly. Connect Supabase to save.');
+      toast.info('Campaign & custom requirements validated cleanly. Connect Supabase to save.');
       return;
     }
 
@@ -73,7 +132,7 @@ export function CreateCampaignClient({
       const res = await fetch('/api/campaigns', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...values, saveAsDraft }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
 
@@ -84,9 +143,7 @@ export function CreateCampaignClient({
       }
 
       toast.success(
-        saveAsDraft
-          ? 'Draft campaign saved!'
-          : 'Campaign submitted for Admin approval!'
+        saveAsDraft ? 'Draft campaign saved!' : 'Campaign submitted for Admin approval!'
       );
       router.push(`/campaigns/${data.campaign.id}`);
       router.refresh();
@@ -108,13 +165,16 @@ export function CreateCampaignClient({
           <div>
             <h1 className="text-2xl font-extrabold text-[#1F1A17]">Create Campaign</h1>
             <p className="text-xs text-[#665951]">
-              Define deliverables, budget mode (fixed or negotiable), influencer slots, and timings.
+              Configure promotion type, compensation model, creator slots, and custom application requirements.
             </p>
           </div>
         </div>
 
         {serverError ? (
-          <div role="alert" className="mt-5 rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs font-bold text-rose-700">
+          <div
+            role="alert"
+            className="mt-5 rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs font-bold text-rose-700"
+          >
             {serverError}
           </div>
         ) : null}
@@ -126,38 +186,60 @@ export function CreateCampaignClient({
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-[#433A34] mb-1.5">Campaign Title *</label>
+              <label className="block text-xs font-bold text-[#433A34] mb-1.5">
+                Campaign Title *
+              </label>
               <input
                 type="text"
                 {...register('title')}
                 placeholder="e.g. Winter Espresso Tasting Reels"
                 className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
               />
-              {errors.title ? <p className="mt-1 text-[11px] font-bold text-rose-700">{errors.title.message}</p> : null}
+              {errors.title ? (
+                <p className="mt-1 text-[11px] font-bold text-rose-700">{errors.title.message}</p>
+              ) : null}
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#433A34] mb-1.5">Business Name *</label>
+              <label className="block text-xs font-bold text-[#433A34] mb-1.5">
+                Business Name *
+              </label>
               <input
                 type="text"
                 {...register('businessName')}
                 className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
               />
-              {errors.businessName ? <p className="mt-1 text-[11px] font-bold text-rose-700">{errors.businessName.message}</p> : null}
+              {errors.businessName ? (
+                <p className="mt-1 text-[11px] font-bold text-rose-700">
+                  {errors.businessName.message}
+                </p>
+              ) : null}
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#433A34] mb-1.5">Promotion Category *</label>
-              <select {...register('category')} className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold">
+              <label className="block text-xs font-bold text-[#433A34] mb-1.5">
+                Promotion Category *
+              </label>
+              <select
+                {...register('category')}
+                className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
+              >
                 {categories.map((c) => (
-                  <option key={c.id} value={c.name}>{c.name}</option>
+                  <option key={c.id} value={c.name}>
+                    {c.name}
+                  </option>
                 ))}
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#433A34] mb-1.5">Required Social Platform *</label>
-              <select {...register('platform')} className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold">
+              <label className="block text-xs font-bold text-[#433A34] mb-1.5">
+                Required Social Platform *
+              </label>
+              <select
+                {...register('platform')}
+                className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
+              >
                 <option value="INSTAGRAM">Instagram</option>
                 <option value="YOUTUBE">YouTube</option>
                 <option value="BOTH">Instagram &amp; YouTube</option>
@@ -166,11 +248,17 @@ export function CreateCampaignClient({
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#433A34] mb-1.5">Promotion Type *</label>
-              <select {...register('promotionType')} className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold">
+              <label className="block text-xs font-bold text-[#433A34] mb-1.5">
+                Promotion Type *
+              </label>
+              <select
+                {...register('promotionType')}
+                className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
+              >
                 <option value="PAID">Paid</option>
-                <option value="HYBRID">Hybrid (Product + Cash)</option>
-                <option value="BARTER">Barter / Gifting</option>
+                <option value="BARTER">Barter</option>
+                <option value="PRODUCT">Product</option>
+                <option value="CUSTOM">Custom</option>
               </select>
             </div>
 
@@ -182,67 +270,181 @@ export function CreateCampaignClient({
                 placeholder="e.g. Hyderabad or Pan-India (Remote)"
                 className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
               />
-              {errors.location ? <p className="mt-1 text-[11px] font-bold text-rose-700">{errors.location.message}</p> : null}
+              {errors.location ? (
+                <p className="mt-1 text-[11px] font-bold text-rose-700">{errors.location.message}</p>
+              ) : null}
             </div>
           </div>
 
+          {promotionType === 'CUSTOM' ? (
+            <div className="rounded-2xl bg-[#FFF4EC] border border-[#F2D5C2] p-4">
+              <label className="block text-xs font-bold text-[#C93B1B] mb-1.5">
+                Custom Promotion Type *
+              </label>
+              <input
+                type="text"
+                {...register('customPromotionType')}
+                placeholder="e.g. Event Invitation, Product Review, Service Exchange, Brand Ambassador Collaboration"
+                className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
+              />
+              {errors.customPromotionType ? (
+                <p className="mt-1 text-[11px] font-bold text-rose-700">
+                  {errors.customPromotionType.message}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
           <div>
-            <label className="block text-xs font-bold text-[#433A34] mb-1.5">Campaign Description *</label>
+            <label className="block text-xs font-bold text-[#433A34] mb-1.5">
+              Campaign Description *
+            </label>
             <textarea
               rows={4}
               {...register('description')}
               placeholder="Explain campaign objectives, deliverables, and creator expectations..."
               className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
             />
-            {errors.description ? <p className="mt-1 text-[11px] font-bold text-rose-700">{errors.description.message}</p> : null}
+            {errors.description ? (
+              <p className="mt-1 text-[11px] font-bold text-rose-700">
+                {errors.description.message}
+              </p>
+            ) : null}
+          </div>
+
+          {/* Budget Mode & Compensation */}
+          <div className="rounded-2xl border border-[#EAD9CA] bg-[#FFFDF9]/85 p-4 sm:p-5 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-[#433A34] mb-1.5">Budget Mode *</label>
+                <select
+                  {...register('budgetMode', {
+                    onChange: (e) => {
+                      if (e.target.value === 'PROFILE_BASED') {
+                        setValue('budget', 0);
+                        setValue('budgetMax', null);
+                      }
+                    },
+                  })}
+                  className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
+                >
+                  <option value="FIXED">FIXED BUDGET</option>
+                  <option value="NEGOTIABLE">NEGOTIABLE BUDGET</option>
+                  <option value="PROFILE_BASED">BUDGET BASED ON PROFILE</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#433A34] mb-1.5">
+                  Required Influencer Count *
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  {...register('requiredInfluencerCount', { valueAsNumber: true })}
+                  className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
+                />
+              </div>
+            </div>
+
+            {budgetMode === 'FIXED' ? (
+              <div>
+                <label className="block text-xs font-bold text-[#433A34] mb-1.5">
+                  Fixed Budget Amount (₹) *
+                </label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  {...register('budget', { valueAsNumber: true })}
+                  className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
+                />
+                {errors.budget ? (
+                  <p className="mt-1 text-[11px] font-bold text-rose-700">{errors.budget.message}</p>
+                ) : null}
+              </div>
+            ) : budgetMode === 'NEGOTIABLE' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#433A34] mb-1.5">
+                    Indicative Budget / Min Range (₹) *
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    {...register('budget', { valueAsNumber: true })}
+                    placeholder="e.g. 5000"
+                    className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
+                  />
+                  {errors.budget ? (
+                    <p className="mt-1 text-[11px] font-bold text-rose-700">{errors.budget.message}</p>
+                  ) : null}
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#433A34] mb-1.5">
+                    Upper Budget Range (₹, Optional)
+                  </label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    {...register('budgetMax', {
+                      setValueAs: (v) => (v === '' || Number.isNaN(Number(v)) ? null : Number(v)),
+                    })}
+                    placeholder="e.g. 15000"
+                    className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
+                  />
+                  {errors.budgetMax ? (
+                    <p className="mt-1 text-[11px] font-bold text-rose-700">
+                      {errors.budgetMax.message}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl bg-[#FFF4EC] border border-[#F2D5C2] p-4 flex items-start gap-3 text-xs text-[#433A34]">
+                <Info className="h-4 w-4 text-[#D94524] shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold text-[#1F1A17]">
+                    Compensation will be determined based on the creator&apos;s social media audience and profile.
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#665951]">
+                    Creators applying will be required to share their audience follower/subscriber counts for your selected platforms so you can evaluate and decide compensation independently.
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-bold text-[#433A34] mb-1.5">Campaign Budget (₹) *</label>
+              <label className="block text-xs font-bold text-[#433A34] mb-1.5">
+                Campaign Start Date *
+              </label>
               <input
-                type="number"
-                inputMode="numeric"
-                min={0}
-                {...register('budget', { valueAsNumber: true })}
-                className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
-              />
-              {errors.budget ? <p className="mt-1 text-[11px] font-bold text-rose-700">{errors.budget.message}</p> : null}
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-[#433A34] mb-1.5">Budget Mode *</label>
-              <select {...register('budgetMode')} className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold">
-                <option value="FIXED">Fixed Budget</option>
-                <option value="NEGOTIABLE">Negotiable Budget</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-[#433A34] mb-1.5">Required Influencer Count *</label>
-              <input
-                type="number"
-                inputMode="numeric"
-                min={1}
-                {...register('requiredInfluencerCount', { valueAsNumber: true })}
+                type="date"
+                {...register('startDate')}
                 className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
               />
             </div>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-bold text-[#433A34] mb-1.5">Campaign Start Date *</label>
-              <input type="date" {...register('startDate')} className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold" />
+              <label className="block text-xs font-bold text-[#433A34] mb-1.5">
+                Application Deadline *
+              </label>
+              <input
+                type="date"
+                {...register('applicationDeadline')}
+                className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
+              />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#433A34] mb-1.5">Application Deadline *</label>
-              <input type="date" {...register('applicationDeadline')} className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold" />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-[#433A34] mb-1.5">Required Timings *</label>
+              <label className="block text-xs font-bold text-[#433A34] mb-1.5">
+                Required Timings *
+              </label>
               <input
                 type="text"
                 {...register('requiredTimings')}
@@ -253,7 +455,9 @@ export function CreateCampaignClient({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-[#433A34] mb-1.5">Special Instructions</label>
+              <label className="block text-xs font-bold text-[#433A34] mb-1.5">
+                Special Instructions
+              </label>
               <textarea
                 rows={3}
                 {...register('specialInstructions')}
@@ -263,7 +467,9 @@ export function CreateCampaignClient({
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#433A34] mb-1.5">Additional Information</label>
+              <label className="block text-xs font-bold text-[#433A34] mb-1.5">
+                Additional Information
+              </label>
               <textarea
                 rows={3}
                 {...register('additionalInformation')}
@@ -272,6 +478,16 @@ export function CreateCampaignClient({
               />
             </div>
           </div>
+
+          {/* Custom Campaign Requirements Builder */}
+          <CampaignRequirementsBuilder
+            requirements={requirements}
+            onChange={(next) => {
+              setRequirements(next);
+              setReqErrors({});
+            }}
+            validationErrors={reqErrors}
+          />
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-3 border-t border-[#E7D9CD] pt-5">
             <button

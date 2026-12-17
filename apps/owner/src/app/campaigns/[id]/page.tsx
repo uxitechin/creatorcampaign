@@ -2,7 +2,14 @@ import React from 'react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { fetchOwnerCampaignDetail } from '@/lib/owner-queries';
-import { OwnerActionButton, formatCompactNumber, formatCurrency, formatShortDate } from '@promo/shared-ui';
+import {
+  OwnerActionButton,
+  formatBudgetModeLabel,
+  formatBudgetSummary,
+  formatCompactNumber,
+  formatPromotionLabel,
+  formatShortDate,
+} from '@promo/shared-ui';
 import { CampaignManageControl } from '@/components/CampaignManageControl';
 import { ArrowLeft, Calendar, Clock, MapPin, Users } from 'lucide-react';
 
@@ -30,12 +37,18 @@ export default async function OwnerCampaignDetailPage({
               {campaign.status.replace('_', ' ')} · {campaign.category}
             </span>
             <h1 className="mt-3 text-2xl sm:text-3xl font-extrabold text-[#1F1A17]">{campaign.title}</h1>
-            <p className="mt-1 text-xs font-bold text-[#665951]">{campaign.businessName} · {campaign.platform} · {campaign.promotionType}</p>
+            <p className="mt-1 text-xs font-bold text-[#665951]">
+              {campaign.businessName} · {campaign.platform} · {formatPromotionLabel(campaign.promotionType, campaign.customPromotionType)}
+            </p>
           </div>
           <div className="flex flex-col sm:items-end gap-3 w-full sm:w-auto">
             <div className="clay-inset px-5 py-3 text-left sm:text-right">
-              <span className="text-[10px] font-bold uppercase text-[#665951] block">Budget ({campaign.budgetMode})</span>
-              <span className="text-xl font-extrabold text-[#0A7D53]">{formatCurrency(campaign.budget)}</span>
+              <span className="text-[10px] font-bold uppercase text-[#665951] block">
+                {formatBudgetModeLabel(campaign.budgetMode)}
+              </span>
+              <span className="text-xl font-extrabold text-[#0A7D53]">
+                {formatBudgetSummary(campaign)}
+              </span>
             </div>
             <CampaignManageControl
               campaignId={campaign.id}
@@ -67,6 +80,32 @@ export default async function OwnerCampaignDetailPage({
             <div className="font-extrabold text-[#1F1A17]">{campaign.requiredTimings}</div>
           </div>
         </div>
+
+        {campaign.requirements && campaign.requirements.length > 0 ? (
+          <div className="clay-inset p-5 space-y-3">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-[#D94524]">
+              Configured Application Requirements ({campaign.requirements.length})
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {campaign.requirements.map((req, idx) => (
+                <div key={req.id} className="rounded-xl bg-white/85 px-3.5 py-2.5 text-xs border border-[#EAD9CA]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold text-[#1F1A17]">
+                      {idx + 1}. {req.title}
+                    </span>
+                    <span className="rounded-full bg-[#FFE6D9] px-2 py-0.5 text-[10px] font-extrabold text-[#C93B1B]">
+                      {req.isRequired ? 'Mandatory' : 'Optional'}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[11px] text-[#665951]">
+                    Input: {req.inputType.replace('_', ' ')}
+                    {req.options.length > 0 ? ` · Options: ${req.options.join(', ')}` : ''}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <div className="clay-panel p-6 space-y-4">

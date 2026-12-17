@@ -4,7 +4,12 @@ import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Campaign, CampaignStatus } from '@promo/shared-types';
 import { isSupabaseConfigured } from '@promo/supabase';
-import { formatCurrency, formatShortDate } from '@promo/shared-ui';
+import {
+  formatBudgetModeLabel,
+  formatBudgetSummary,
+  formatPromotionLabel,
+  formatShortDate,
+} from '@promo/shared-ui';
 import { Eye, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -131,9 +136,11 @@ export function AdminCampaignsClient({ initialCampaigns }: { initialCampaigns: C
                       <div className="text-[11px] text-slate-600">{camp.category} · {camp.location}</div>
                     </td>
                     <td className="py-3.5 px-4 font-bold text-slate-800">{camp.businessName}</td>
-                    <td className="py-3.5 px-4 font-semibold text-indigo-700">{camp.platform} · {camp.promotionType}</td>
+                    <td className="py-3.5 px-4 font-semibold text-indigo-700">
+                      {camp.platform} · {formatPromotionLabel(camp.promotionType, camp.customPromotionType)}
+                    </td>
                     <td className="py-3.5 px-4 font-extrabold text-emerald-700">
-                      {formatCurrency(camp.budget)} ({camp.budgetMode})
+                      {formatBudgetSummary(camp)} ({formatBudgetModeLabel(camp.budgetMode)})
                     </td>
                     <td className="py-3.5 px-4 text-slate-700">{formatShortDate(camp.applicationDeadline)}</td>
                     <td className="py-3.5 px-4">
@@ -170,7 +177,9 @@ export function AdminCampaignsClient({ initialCampaigns }: { initialCampaigns: C
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="neu-card p-3">
                 <span className="text-[10px] text-slate-500 block">Budget</span>
-                <strong className="text-emerald-700">{formatCurrency(selected.budget)} ({selected.budgetMode})</strong>
+                <strong className="text-emerald-700">
+                  {formatBudgetSummary(selected)} ({formatBudgetModeLabel(selected.budgetMode)})
+                </strong>
               </div>
               <div className="neu-card p-3">
                 <span className="text-[10px] text-slate-500 block">Slots</span>

@@ -7,6 +7,9 @@ import { checkRateLimit, getClientIp, verifySameOriginRequest } from '@promo/sup
 import { getSmtpConfigurationStatus, sendEmailViaResend } from '@promo/supabase/smtp';
 import { buildOwnerOtpVerificationEmail } from '@promo/supabase/email-templates';
 
+const EXISTING_ACCOUNT_MESSAGE =
+  'This email is already registered. Please sign in or use password recovery.';
+
 export async function POST(request: NextRequest) {
   if (!verifySameOriginRequest(request)) {
     return NextResponse.json({ ok: false, error: 'Cross-origin request rejected.' }, { status: 403 });
@@ -60,31 +63,30 @@ export async function POST(request: NextRequest) {
   const smtpStatus = getSmtpConfigurationStatus();
 
   if (admin) {
-    const { data: profileRow } = await admin
-      .from('profiles')
-      .select('id, is_active')
-      .eq('email', email)
-      .maybeSingle();
+    const [{ data: profileRow }, { data: pubRow }] = await Promise.all([
+      admin.from('profiles').select('id, is_active, role').eq('email', email).maybeSingle(),
+      admin.from('publisher_profiles').select('account_status').eq('work_email', email).maybeSingle(),
+    ]);
 
     if (!profileRow) {
       return NextResponse.json(
         {
           ok: false,
           code: 'NOT_FOUND',
-          error: 'No pending registration found for this email. Please complete the registration form.',
+          error: 'No pending registration found for this email. Please complete Step 1 first.',
         },
         { status: 404 }
       );
     }
 
-    const { data: authLookup } = await admin.auth.admin.getUserById(profileRow.id);
-    if (Boolean(authLookup?.user?.email_confirmed_at) || profileRow.is_active === true) {
+    if (
+      profileRow.is_active === true ||
+      profileRow.role === 'ADMIN' ||
+      profileRow.role === 'SUPER_ADMIN' ||
+      pubRow?.account_status === 'ACTIVE'
+    ) {
       return NextResponse.json(
-        {
-          ok: false,
-          code: 'ACCOUNT_EXISTS',
-          error: 'This email is already verified. Please sign in or reset your password.',
-        },
+        { ok: false, code: 'ACCOUNT_EXISTS', error: EXISTING_ACCOUNT_MESSAGE },
         { status: 409 }
       );
     }
@@ -103,6 +105,13 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      if (linkResult.data?.user?.id) {
+        const currentMeta = (linkResult.data.user.user_metadata ?? {}) as Record<string, unknown>;
+        await admin.auth.admin.updateUserById(linkResult.data.user.id, {
+          user_metadata: { ...currentMeta, otp_issued_at: Date.now() },
+        });
+      }
+
       const emailPayload = buildOwnerOtpVerificationEmail(emailOtp);
       const delivery = await sendEmailViaResend({
         to: email,
@@ -112,13 +121,16 @@ export async function POST(request: NextRequest) {
       });
 
       if (!delivery.ok) {
+        const isSandboxRestriction =
+          (delivery.status === 403 || delivery.status === 422) &&
+          /own email address|verify a domain/i.test(delivery.error ?? '');
         return NextResponse.json(
           {
             ok: false,
-            code: 'EMAIL_DELIVERY_FAILED',
+            code: isSandboxRestriction ? 'RESEND_SANDBOX_RESTRICTED' : 'EMAIL_DELIVERY_FAILED',
             error: 'Failed to resend verification email via Resend. Please try again later.',
           },
-          { status: delivery.status === 403 ? 403 : 502 }
+          { status: isSandboxRestriction ? 403 : 502 }
         );
       }
 
@@ -136,9 +148,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Authentication client unavailable.' }, { status: 503 });
   }
 
-  const { error } = await supabase.auth.resend({
-    type: 'signup',
+  const { error } = await supabase.auth.signInWithOtp({
     email,
+    options: { shouldCreateUser: false },
   });
 
   if (error) {

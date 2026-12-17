@@ -83,18 +83,7 @@ export function PhoneArtwork() {
 
         {/* CREATORS CAMPAIGN App Top Header */}
         <g id="phone-header">
-          <rect x="208" y="103" width="22" height="22" rx="7" fill="#F15A24" stroke="#25211E" strokeWidth="1.5" />
-          <text
-            x="219"
-            y="117.5"
-            textAnchor="middle"
-            fill="#FFF8EF"
-            fontSize="9.5"
-            fontWeight="800"
-            fontFamily="system-ui, sans-serif"
-          >
-            CC
-          </text>
+          <image x="207" y="102" width="24" height="24" href="/logo-compact.png" />
           <text
             x="235"
             y="117"

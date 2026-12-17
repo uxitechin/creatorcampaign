@@ -4,9 +4,9 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { createBrowserSupabaseClient } from '@promo/supabase';
 import type { Campaign, CampaignCategory } from '@promo/shared-types';
-import { GradientExploreButton } from '@promo/shared-ui';
+import { BrandMark, GradientExploreButton } from '@promo/shared-ui';
 import { CampaignCard } from '@/components/CampaignCard';
-import { Search, SlidersHorizontal, RotateCcw } from 'lucide-react';
+import { Search, RotateCcw } from 'lucide-react';
 
 interface ExploreCampaignsClientProps {
   initialCampaigns: Campaign[];
@@ -212,7 +212,9 @@ export function ExploreCampaignsClient({
       {/* Results Grid */}
       {filtered.length === 0 ? (
         <div className="clay-card p-10 sm:p-12 text-center space-y-4">
-          <SlidersHorizontal className="mx-auto h-10 w-10 text-[#9B8A7E]" />
+          <div className="flex justify-center">
+            <BrandMark size="lg" variant="full" />
+          </div>
           <h3 className="text-lg font-extrabold text-[#221C19]">
             {publishedCampaigns.length === 0
               ? 'No active campaigns published yet'

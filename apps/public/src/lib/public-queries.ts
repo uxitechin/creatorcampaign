@@ -3,6 +3,7 @@ import { createServerSupabaseClient } from '@promo/supabase/server';
 import {
   mapDbCampaignToModel,
   mapDbCategoryToModel,
+  mapDbRequirementToModel,
   type Campaign,
   type CampaignCategory,
 } from '@promo/shared-types';
@@ -37,7 +38,7 @@ export async function fetchPublicMarketplaceData(): Promise<{
     supabase
       .from('public_campaigns')
       .select(
-        'id, title, brand_name, category, description, platform, campaign_type, location, budget, budget_mode, required_influencer_count, filled_slots, start_date, application_deadline, required_timings, content_instructions, special_requirements, status, applications_count, created_at'
+        'id, title, brand_name, category, description, platform, campaign_type, custom_promotion_type, location, budget, budget_max, budget_mode, required_influencer_count, filled_slots, start_date, application_deadline, required_timings, content_instructions, special_requirements, status, applications_count, created_at'
       )
       .order('created_at', { ascending: false }),
     supabase
@@ -81,20 +82,31 @@ export async function fetchPublicCampaignById(id: string): Promise<{
     return { connected: false, campaign: null };
   }
 
-  const { data: row } = await supabase
-    .from('public_campaigns')
-    .select(
-      'id, title, brand_name, category, description, platform, campaign_type, location, budget, budget_mode, required_influencer_count, filled_slots, start_date, application_deadline, required_timings, content_instructions, special_requirements, status, applications_count, created_at'
-    )
-    .eq('id', id)
-    .maybeSingle();
+  const [{ data: row }, { data: reqRows }] = await Promise.all([
+    supabase
+      .from('public_campaigns')
+      .select(
+        'id, title, brand_name, category, description, platform, campaign_type, custom_promotion_type, location, budget, budget_max, budget_mode, required_influencer_count, filled_slots, start_date, application_deadline, required_timings, content_instructions, special_requirements, status, applications_count, created_at'
+      )
+      .eq('id', id)
+      .maybeSingle(),
+    supabase
+      .from('campaign_requirements')
+      .select('id, campaign_id, title, description, input_type, options, is_required, display_order')
+      .eq('campaign_id', id)
+      .order('display_order', { ascending: true }),
+  ]);
 
   if (!row) {
     return { connected: true, campaign: null };
   }
 
+  const requirements = (reqRows ?? []).map((r: Record<string, unknown>) =>
+    mapDbRequirementToModel(r)
+  );
+
   return {
     connected: true,
-    campaign: mapDbCampaignToModel(row, { stripOwnership: true }),
+    campaign: mapDbCampaignToModel(row, { stripOwnership: true, requirements }),
   };
 }

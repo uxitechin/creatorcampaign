@@ -15,7 +15,7 @@ export async function GET() {
   const { supabase, publisherProfile } = auth.context;
   const { data, error } = await supabase
     .from('campaigns')
-    .select('*')
+    .select('*, campaign_requirements(*)')
     .or(`owner_id.eq.${publisherProfile!.id},publisher_id.eq.${publisherProfile!.id}`)
     .order('created_at', { ascending: false });
 
@@ -66,11 +66,15 @@ export async function POST(request: Request) {
       .maybeSingle();
 
     const minBudget = Number(settingsRow?.min_campaign_budget ?? 0);
-    if (v.promotionType !== 'BARTER' && v.budget < minBudget) {
+    if (
+      v.promotionType === 'PAID' &&
+      v.budgetMode === 'FIXED' &&
+      v.budget < minBudget
+    ) {
       return NextResponse.json(
         {
           ok: false,
-          error: `Paid/Hybrid campaigns require a minimum budget of ₹${minBudget.toLocaleString('en-IN')}.`,
+          error: `Fixed-budget Paid campaigns require a minimum budget of ₹${minBudget.toLocaleString('en-IN')}.`,
         },
         { status: 400 }
       );
@@ -84,6 +88,9 @@ export async function POST(request: Request) {
       : 'PUBLISHED';
 
     const dbClient = targetStatus === 'PUBLISHED' && admin ? admin : supabase;
+    const normalizedBudget = v.budgetMode === 'PROFILE_BASED' ? 0 : v.budget;
+    const normalizedBudgetMax =
+      v.budgetMode === 'NEGOTIABLE' && v.budgetMax && v.budgetMax > 0 ? v.budgetMax : null;
 
     const { data: inserted, error: insertError } = await dbClient
       .from('campaigns')
@@ -96,8 +103,10 @@ export async function POST(request: Request) {
         description: v.description,
         platform: v.platform,
         campaign_type: v.promotionType,
+        custom_promotion_type: v.promotionType === 'CUSTOM' ? v.customPromotionType.trim() : null,
         location: v.location,
-        budget: v.budget,
+        budget: normalizedBudget,
+        budget_max: normalizedBudgetMax,
         budget_mode: v.budgetMode,
         required_influencer_count: v.requiredInfluencerCount,
         start_date: v.startDate,
@@ -118,8 +127,47 @@ export async function POST(request: Request) {
       );
     }
 
+    let savedReqs: unknown[] = [];
+    if (v.requirements.length > 0) {
+      const reqRowsToInsert = v.requirements.map((req, idx) => ({
+        campaign_id: inserted.id,
+        title: req.title.trim(),
+        description: req.description.trim(),
+        input_type: req.inputType,
+        options:
+          req.inputType === 'SINGLE_SELECT' || req.inputType === 'MULTI_SELECT'
+            ? Array.from(new Set(req.options.map((o) => o.trim()).filter(Boolean)))
+            : [],
+        is_required: Boolean(req.isRequired),
+        display_order: idx,
+      }));
+
+      const { data: reqInserted, error: reqError } = await dbClient
+        .from('campaign_requirements')
+        .insert(reqRowsToInsert)
+        .select('*')
+        .order('display_order', { ascending: true });
+
+      if (reqError) {
+        // Rollback campaign row cleanly so no partial campaign without configured requirements remains
+        await (admin ?? dbClient).from('campaigns').delete().eq('id', inserted.id);
+        return NextResponse.json(
+          { ok: false, error: 'Failed to save custom campaign requirements. Please try again.' },
+          { status: 400 }
+        );
+      }
+
+      savedReqs = reqInserted ?? [];
+    }
+
     return NextResponse.json(
-      { ok: true, campaign: mapDbCampaignToModel(inserted) },
+      {
+        ok: true,
+        campaign: mapDbCampaignToModel({
+          ...inserted,
+          campaign_requirements: savedReqs,
+        }),
+      },
       { status: 201 }
     );
   } catch {

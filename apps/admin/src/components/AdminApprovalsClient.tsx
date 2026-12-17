@@ -4,7 +4,14 @@ import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { Campaign } from '@promo/shared-types';
 import { isSupabaseConfigured } from '@promo/supabase';
-import { DisconnectedNoticeModal, formatCurrency, formatShortDate } from '@promo/shared-ui';
+import {
+  BrandMark,
+  DisconnectedNoticeModal,
+  formatBudgetModeLabel,
+  formatBudgetSummary,
+  formatPromotionLabel,
+  formatShortDate,
+} from '@promo/shared-ui';
 import { CheckCircle2, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -76,8 +83,11 @@ export function AdminApprovalsClient({ initialCampaigns }: { initialCampaigns: C
       </div>
 
       {pending.length === 0 ? (
-        <div className="neu-surface p-12 text-center text-xs font-semibold text-slate-600">
-          No campaigns waiting for approval right now.
+        <div className="neu-surface p-12 text-center text-xs font-semibold text-slate-600 space-y-3">
+          <div className="flex justify-center">
+            <BrandMark size="md" variant="full" />
+          </div>
+          <p>No campaigns waiting for approval right now.</p>
         </div>
       ) : (
         <div className="space-y-4">
@@ -90,13 +100,17 @@ export function AdminApprovalsClient({ initialCampaigns }: { initialCampaigns: C
                   </span>
                   <h2 className="mt-2.5 text-xl font-extrabold text-slate-900">{camp.title}</h2>
                   <p className="text-xs font-bold text-slate-600">
-                    {camp.businessName} · {camp.platform} · {camp.location}
+                    {camp.businessName} · {camp.platform} · {formatPromotionLabel(camp.promotionType, camp.customPromotionType)} · {camp.location}
                   </p>
                 </div>
 
                 <div className="neu-inset px-4 py-3 text-right shrink-0">
-                  <span className="text-[10px] font-bold uppercase text-slate-500 block">Budget ({camp.budgetMode})</span>
-                  <strong className="text-lg font-extrabold text-emerald-700">{formatCurrency(camp.budget)}</strong>
+                  <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                    {formatBudgetModeLabel(camp.budgetMode)}
+                  </span>
+                  <strong className="text-lg font-extrabold text-emerald-700">
+                    {formatBudgetSummary(camp)}
+                  </strong>
                 </div>
               </div>
 

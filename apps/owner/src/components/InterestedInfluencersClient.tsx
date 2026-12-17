@@ -5,13 +5,47 @@ import { useRouter } from 'next/navigation';
 import type { InfluencerApplication } from '@promo/shared-types';
 import { isSupabaseConfigured } from '@promo/supabase';
 import {
+  BrandMark,
   DisconnectedNoticeModal,
   OwnerActionButton,
+  formatBudgetModeLabel,
   formatCompactNumber,
   formatCurrency,
 } from '@promo/shared-ui';
-import { Eye, CheckCircle2, XCircle, ExternalLink, X, Phone, Mail } from 'lucide-react';
+import { Eye, CheckCircle2, XCircle, ExternalLink, X, Phone, Mail, ListChecks } from 'lucide-react';
 import { toast } from 'sonner';
+
+function formatCompensationDisplay(app: InfluencerApplication): { primary: string; secondary: string } {
+  if (app.budgetMode === 'PROFILE_BASED') {
+    return {
+      primary: app.expectedCharges && app.expectedCharges > 0 ? formatCurrency(app.expectedCharges) : 'Profile-Based',
+      secondary: formatBudgetModeLabel(app.budgetMode),
+    };
+  }
+  const amount = app.expectedCharges ?? app.campaignBudget;
+  return {
+    primary: formatCurrency(amount),
+    secondary: `${formatBudgetModeLabel(app.budgetMode)} · ${app.budgetAccepted ? 'Accepted' : 'Proposed Quote'}`,
+  };
+}
+
+function formatCustomAnswerValue(value: unknown, inputType?: string): string {
+  if (Array.isArray(value)) {
+    return value.length > 0 ? value.join(', ') : 'None selected';
+  }
+  if (typeof value === 'boolean') {
+    return value ? 'Yes' : 'No';
+  }
+  if (typeof value === 'number') {
+    return value.toLocaleString();
+  }
+  const str = String(value ?? '').trim();
+  if (!str) return 'Not provided';
+  if (inputType === 'NUMBER' && !Number.isNaN(Number(str))) {
+    return Number(str).toLocaleString();
+  }
+  return str;
+}
 
 export function InterestedInfluencersClient({
   initialApplications,
@@ -89,8 +123,11 @@ export function InterestedInfluencersClient({
       </div>
 
       {applications.length === 0 ? (
-        <div className="clay-card p-12 text-center text-xs font-semibold text-[#665951]">
-          No influencer applications received yet for your campaigns.
+        <div className="clay-card p-12 text-center text-xs font-semibold text-[#665951] space-y-3">
+          <div className="flex justify-center">
+            <BrandMark size="md" variant="full" />
+          </div>
+          <p>No influencer applications received yet for your campaigns.</p>
         </div>
       ) : (
         <>
@@ -117,10 +154,18 @@ export function InterestedInfluencersClient({
                     </strong>
                   </div>
                   <div>
-                    <span className="text-[10px] font-semibold text-[#665951] block">Expected Fee</span>
-                    <strong className="text-[#0A7D53]">{formatCurrency(app.expectedCharges ?? app.campaignBudget)}</strong>
+                    <span className="text-[10px] font-semibold text-[#665951] block">Compensation</span>
+                    <strong className="text-[#0A7D53]">{formatCompensationDisplay(app).primary}</strong>
+                    <span className="block text-[10px] text-[#665951]">{formatBudgetModeLabel(app.budgetMode)}</span>
                   </div>
                 </div>
+
+                {app.customAnswers && app.customAnswers.length > 0 ? (
+                  <div className="rounded-xl bg-[#FAF2EA] px-3 py-2 text-[11px] font-semibold text-[#544942] flex items-center gap-1.5">
+                    <ListChecks className="h-3.5 w-3.5 text-[#D94524]" />
+                    {app.customAnswers.length} campaign requirement response{app.customAnswers.length === 1 ? '' : 's'}
+                  </div>
+                ) : null}
 
                 <div className="flex flex-wrap gap-2 pt-1">
                   <button
@@ -171,8 +216,17 @@ export function InterestedInfluencersClient({
                     <tr key={app.id} className="hover:bg-white/50">
                       <td className="py-3.5 px-4">
                         <div className="font-extrabold text-[#1F1A17]">{app.fullName}</div>
-                        <div className="text-[11px] font-semibold text-[#665951]">{app.location} · {app.campaignTitle}</div>
-                        <div className="text-[10px] text-[#75665D]">{app.mobileNumber} · {app.email}</div>
+                        <div className="text-[11px] font-semibold text-[#665951]">
+                          {app.campaignTitle}{app.location ? ` · ${app.location}` : ''}
+                        </div>
+                        <div className="text-[10px] text-[#75665D]">
+                          {app.mobileNumber}{app.email ? ` · ${app.email}` : ''}
+                        </div>
+                        {app.customAnswers && app.customAnswers.length > 0 ? (
+                          <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-[#D94524]">
+                            <ListChecks className="h-3 w-3" /> {app.customAnswers.length} Q&amp;A response{app.customAnswers.length === 1 ? '' : 's'}
+                          </div>
+                        ) : null}
                       </td>
                       <td className="py-3.5 px-4">
                         {app.instagramUrl ? (
@@ -200,10 +254,10 @@ export function InterestedInfluencersClient({
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="font-extrabold text-[#0A7D53]">
-                          {formatCurrency(app.expectedCharges ?? app.campaignBudget)}
+                          {formatCompensationDisplay(app).primary}
                         </div>
                         <div className="text-[10px] font-semibold text-[#665951]">
-                          {app.budgetAccepted ? 'Budget Accepted' : 'Proposed'}
+                          {formatCompensationDisplay(app).secondary}
                         </div>
                       </td>
                       <td className="py-3.5 px-4 max-w-[180px]">
@@ -269,28 +323,102 @@ export function InterestedInfluencersClient({
               <div className="clay-inset p-3.5">
                 <span className="text-[10px] font-bold text-[#665951] block">Contact</span>
                 <div className="mt-1 font-bold text-[#1F1A17] inline-flex items-center gap-1"><Phone className="h-3 w-3" /> {selectedApp.mobileNumber}</div>
-                <div className="mt-0.5 text-[11px] text-[#544942] flex items-center gap-1"><Mail className="h-3 w-3" /> {selectedApp.email}</div>
+                {selectedApp.email ? (
+                  <div className="mt-0.5 text-[11px] text-[#544942] flex items-center gap-1"><Mail className="h-3 w-3" /> {selectedApp.email}</div>
+                ) : null}
+                {selectedApp.location ? (
+                  <div className="mt-0.5 text-[11px] text-[#665951]">City: {selectedApp.location}</div>
+                ) : null}
               </div>
               <div className="clay-inset p-3.5">
-                <span className="text-[10px] font-bold text-[#665951] block">Expected Charges</span>
-                <strong className="text-base text-[#0A7D53]">{formatCurrency(selectedApp.expectedCharges ?? selectedApp.campaignBudget)}</strong>
-                <span className="block text-[10px] font-semibold text-[#544942]">{selectedApp.budgetAccepted ? 'Budget Accepted' : 'Proposed Quote'}</span>
+                <span className="text-[10px] font-bold text-[#665951] block">Budget Mode &amp; Quote</span>
+                <strong className="text-base text-[#0A7D53]">{formatCompensationDisplay(selectedApp).primary}</strong>
+                <span className="block text-[10px] font-semibold text-[#544942]">
+                  {formatCompensationDisplay(selectedApp).secondary}
+                </span>
               </div>
               <div className="clay-inset p-3.5">
-                <span className="text-[10px] font-bold text-[#665951] block">Instagram Followers</span>
-                <strong className="text-base text-[#1F1A17]">{selectedApp.instagramFollowers.toLocaleString()}</strong>
+                <span className="text-[10px] font-bold text-[#665951] block">Instagram Profile</span>
+                <strong className="text-base text-[#1F1A17]">{selectedApp.instagramFollowers.toLocaleString()} followers</strong>
+                {selectedApp.instagramUrl ? (
+                  <a
+                    href={selectedApp.instagramUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-1 flex items-center gap-1 text-[11px] font-bold text-[#D94524] hover:underline break-all"
+                  >
+                    Open Instagram <ExternalLink className="h-3 w-3 shrink-0" />
+                  </a>
+                ) : null}
               </div>
               <div className="clay-inset p-3.5">
-                <span className="text-[10px] font-bold text-[#665951] block">YouTube Subscribers</span>
-                <strong className="text-base text-[#1F1A17]">{selectedApp.youtubeSubscribers.toLocaleString()}</strong>
+                <span className="text-[10px] font-bold text-[#665951] block">YouTube Channel</span>
+                <strong className="text-base text-[#1F1A17]">{selectedApp.youtubeSubscribers.toLocaleString()} subscribers</strong>
+                {selectedApp.youtubeUrl ? (
+                  <a
+                    href={selectedApp.youtubeUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-1 flex items-center gap-1 text-[11px] font-bold text-[#D94524] hover:underline break-all"
+                  >
+                    Open YouTube <ExternalLink className="h-3 w-3 shrink-0" />
+                  </a>
+                ) : (
+                  <span className="block mt-1 text-[11px] text-[#75665D]">Not included</span>
+                )}
               </div>
             </div>
 
-            <div className="clay-card p-4 text-xs space-y-1.5">
-              <div className="font-extrabold text-[#D94524]">Availability &amp; Notes</div>
-              <p className="font-semibold text-[#1F1A17]">{selectedApp.availability} ({selectedApp.preferredTimings})</p>
-              <p className="text-[#544942] leading-relaxed">{selectedApp.additionalNotes || 'No extra notes provided.'}</p>
-            </div>
+            {((selectedApp.customAnswers && selectedApp.customAnswers.length > 0) ||
+              (selectedApp.requirementsSnapshot && selectedApp.requirementsSnapshot.length > 0)) ? (
+              <div className="clay-card p-4 text-xs space-y-3">
+                <div className="font-extrabold text-[#D94524] flex items-center gap-1.5">
+                  <ListChecks className="h-4 w-4" /> Campaign Requirement Answers
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {(selectedApp.requirementsSnapshot && selectedApp.requirementsSnapshot.length > 0
+                    ? selectedApp.requirementsSnapshot.map((req) => {
+                        const matched = selectedApp.customAnswers?.find(
+                          (ans) => ans.requirementId === req.id
+                        );
+                        return {
+                          id: req.id,
+                          title: matched?.title || req.title,
+                          inputType: matched?.inputType || req.inputType,
+                          value: matched?.value ?? '',
+                        };
+                      })
+                    : (selectedApp.customAnswers ?? []).map((ans) => ({
+                        id: ans.requirementId,
+                        title: ans.title,
+                        inputType: ans.inputType,
+                        value: ans.value,
+                      }))
+                  ).map((item) => (
+                    <div key={item.id} className="clay-inset p-3 space-y-0.5">
+                      <span className="text-[10px] font-bold text-[#665951] block">
+                        {item.title}
+                      </span>
+                      <strong className="text-xs font-extrabold text-[#1F1A17] wrap-break-word">
+                        {formatCustomAnswerValue(item.value, item.inputType)}
+                      </strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {(selectedApp.availability || selectedApp.preferredTimings || selectedApp.additionalNotes) ? (
+              <div className="clay-card p-4 text-xs space-y-1.5">
+                <div className="font-extrabold text-[#D94524]">Availability &amp; Notes</div>
+                {(selectedApp.availability || selectedApp.preferredTimings) ? (
+                  <p className="font-semibold text-[#1F1A17]">
+                    {selectedApp.availability || 'Flexible'}{selectedApp.preferredTimings ? ` (${selectedApp.preferredTimings})` : ''}
+                  </p>
+                ) : null}
+                <p className="text-[#544942] leading-relaxed">{selectedApp.additionalNotes || 'No extra notes provided.'}</p>
+              </div>
+            ) : null}
 
             <div className="flex flex-wrap justify-end gap-2 pt-2">
               <button

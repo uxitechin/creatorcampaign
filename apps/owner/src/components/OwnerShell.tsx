@@ -153,7 +153,7 @@ export function OwnerShell({
       {/* Mobile Header */}
       <div className="clay-card flex items-center justify-between px-4 py-3 lg:hidden">
         <Link href="/dashboard" className="flex items-center gap-2.5 min-w-0">
-          <BrandMark size="sm" tone="orange" />
+          <BrandMark size="sm" variant="compact" />
           <div className="min-w-0">
             <div className="text-sm font-extrabold text-[#1F1A17] truncate">CREATORS CAMPAIGN</div>
             <div className="text-[11px] font-bold text-[#D94524] truncate">Businesses Create. Creators Apply.</div>
@@ -223,7 +223,7 @@ export function OwnerShell({
       <aside className="hidden lg:flex w-72 shrink-0 flex-col justify-between clay-panel p-5">
         <div className="space-y-6">
           <Link href="/dashboard" className="flex items-center gap-3 px-1">
-            <BrandMark size="md" tone="orange" />
+            <BrandMark size="md" variant="compact" />
             <div>
               <span className="block text-sm font-extrabold tracking-tight text-[#1F1A17]">
                 CREATORS CAMPAIGN
@@ -301,7 +301,10 @@ export function OwnerShell({
       <main className="flex-1 min-w-0 flex flex-col justify-between">
         <div>{children}</div>
         <footer className="mt-8 border-t border-[#E7D9CD] pt-5 pb-2 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] font-medium text-[#75665D]">
-          <span>© 2026 CREATORS CAMPAIGN · Owner Workspace</span>
+          <span className="inline-flex items-center gap-2">
+            <BrandMark size="sm" variant="compact" className="h-5 w-5" />
+            <span>© 2026 CREATORS CAMPAIGN · Owner Workspace</span>
+          </span>
           <UxitechAttribution tone="cream" />
         </footer>
       </main>

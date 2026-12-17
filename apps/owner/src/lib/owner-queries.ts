@@ -231,7 +231,7 @@ export const fetchOwnerCampaignDetail = cache(async (campaignId: string): Promis
 
   const { data: campRow } = await supabase
     .from('campaigns')
-    .select('*')
+    .select('*, campaign_requirements(*)')
     .eq('id', campaignId)
     .or(`owner_id.eq.${publisherProfile.id},publisher_id.eq.${publisherProfile.id}`)
     .maybeSingle();

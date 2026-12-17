@@ -5,6 +5,9 @@ import { createServerSupabaseClient } from '@promo/supabase/server';
 import { createSupabaseAdminClient } from '@promo/supabase/admin';
 import { checkRateLimit, getClientIp, verifySameOriginRequest } from '@promo/supabase/security';
 
+const EXISTING_ACCOUNT_MESSAGE =
+  'This email is already registered. Please sign in or use password recovery.';
+
 export async function POST(request: NextRequest) {
   if (!verifySameOriginRequest(request)) {
     return NextResponse.json({ ok: false, error: 'Cross-origin request rejected.' }, { status: 403 });
@@ -18,12 +21,13 @@ export async function POST(request: NextRequest) {
   }
 
   const ip = getClientIp(request);
-  const ipLimit = checkRateLimit(`owner-verify-otp:ip:${ip}`, 15, 10 * 60_000);
+  const ipLimit = checkRateLimit(`owner-verify-otp:ip:${ip}`, 18, 10 * 60_000);
   if (!ipLimit.allowed) {
     return NextResponse.json(
       {
         ok: false,
         code: 'RATE_LIMITED',
+        remainingAttempts: 0,
         error: 'Too many verification attempts. Please wait before trying again.',
       },
       { status: 429, headers: { 'Retry-After': String(ipLimit.retryAfterSeconds) } }
@@ -45,13 +49,14 @@ export async function POST(request: NextRequest) {
 
   const { email, otp } = parsed.data;
 
-  const emailLimit = checkRateLimit(`owner-verify-otp:email:${email}`, 6, 10 * 60_000);
+  const emailLimit = checkRateLimit(`owner-verify-otp:email:${email}`, 5, 10 * 60_000);
   if (!emailLimit.allowed) {
     return NextResponse.json(
       {
         ok: false,
         code: 'RATE_LIMITED',
-        error: 'Too many failed verification attempts. Please request a new OTP and try again.',
+        remainingAttempts: 0,
+        error: 'Too many failed verification attempts. Request a new code and try again later.',
       },
       { status: 429, headers: { 'Retry-After': String(emailLimit.retryAfterSeconds) } }
     );
@@ -66,21 +71,47 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Verify natively via Supabase Auth (try signup first, then email OTP if generated via resend)
+  // Ensure email is not an already-active registered account before verifying OTP
+  const [{ data: existingProfile }, { data: existingPub }] = await Promise.all([
+    admin.from('profiles').select('id, is_active, role').eq('email', email).maybeSingle(),
+    admin.from('publisher_profiles').select('account_status').eq('work_email', email).maybeSingle(),
+  ]);
+
+  if (
+    existingProfile?.is_active === true ||
+    existingProfile?.role === 'ADMIN' ||
+    existingProfile?.role === 'SUPER_ADMIN' ||
+    existingPub?.account_status === 'ACTIVE'
+  ) {
+    return NextResponse.json(
+      { ok: false, code: 'ACCOUNT_EXISTS', error: EXISTING_ACCOUNT_MESSAGE },
+      { status: 409 }
+    );
+  }
+
+  let otpIssuedAtMs: number | null = null;
+  if (existingProfile?.id) {
+    const { data: pendingAuth } = await admin.auth.admin.getUserById(existingProfile.id);
+    const rawIssued = pendingAuth?.user?.user_metadata?.otp_issued_at;
+    if (typeof rawIssued === 'number' && Number.isFinite(rawIssued)) {
+      otpIssuedAtMs = rawIssued;
+    }
+  }
+
   let verifyResult = await supabase.auth.verifyOtp({
     email,
     token: otp,
-    type: 'signup',
+    type: 'email',
   });
 
   if (verifyResult.error || !verifyResult.data?.user) {
-    const fallbackResult = await supabase.auth.verifyOtp({
+    const signupFallback = await supabase.auth.verifyOtp({
       email,
       token: otp,
-      type: 'email',
+      type: 'signup',
     });
-    if (!fallbackResult.error && fallbackResult.data?.user) {
-      verifyResult = fallbackResult;
+    if (!signupFallback.error && signupFallback.data?.user) {
+      verifyResult = signupFallback;
     }
   }
 
@@ -91,67 +122,60 @@ export async function POST(request: NextRequest) {
         {
           ok: false,
           code: 'RATE_LIMITED',
+          remainingAttempts: 0,
           error: 'Too many verification attempts. Please try again later.',
         },
         { status: 429 }
       );
     }
 
+    // Distinguish actual expired OTP window (default Supabase OTP validity 3600s) vs incorrect code
+    const isExpiredByAge =
+      otpIssuedAtMs !== null && Date.now() - otpIssuedAtMs > 55 * 60 * 1000;
+    const isExpired =
+      isExpiredByAge ||
+      (detail.includes('expired') && !detail.includes('is invalid'));
     return NextResponse.json(
       {
         ok: false,
-        code: 'INVALID_OR_EXPIRED_OTP',
-        error: 'Invalid or expired verification code. Please check your code or request a new OTP.',
+        code: isExpired ? 'EXPIRED_OTP' : 'INVALID_OTP',
+        remainingAttempts: emailLimit.remaining,
+        error: isExpired
+          ? 'Your verification code has expired. Request a new code.'
+          : 'Incorrect verification code',
       },
       { status: 400 }
     );
   }
 
-  // Confirm user verification directly from trusted Auth Admin API
-  const { data: verifiedUserLookup, error: authLookupError } = await admin.auth.admin.getUserById(
+  // Re-verify confirmed auth status & pending registration state server-side
+  const { data: authLookup, error: authLookupError } = await admin.auth.admin.getUserById(
     verifyResult.data.user.id
   );
-  const confirmedUser = verifiedUserLookup?.user;
-
+  const confirmedUser = authLookup?.user;
   if (authLookupError || !confirmedUser || !confirmedUser.email_confirmed_at) {
     await supabase.auth.signOut().catch(() => null);
     return NextResponse.json(
       {
         ok: false,
         code: 'EMAIL_NOT_CONFIRMED',
-        error: 'Email verification could not be confirmed. Please request a fresh OTP.',
+        error: 'Email verification could not be confirmed. Request a new code.',
       },
       { status: 403 }
     );
   }
 
-  const meta = (confirmedUser.user_metadata ?? {}) as Record<string, unknown>;
-  const { error: finalizeError } = await admin.rpc('finalize_owner_registration', {
-    p_user_id: confirmedUser.id,
-    p_full_name: String(meta.full_name ?? ''),
-    p_business_name: String(meta.business_name ?? ''),
-    p_business_type: String(meta.business_type ?? 'BRAND'),
-    p_city: String(meta.city ?? ''),
-    p_phone: String(meta.phone ?? ''),
+  // Stamp verified pending state inside trusted user_metadata while preserving active SSR session for Step 3 password setup
+  const currentMeta = (confirmedUser.user_metadata ?? {}) as Record<string, unknown>;
+  await admin.auth.admin.updateUserById(confirmedUser.id, {
+    user_metadata: {
+      ...currentMeta,
+      registration_state: 'OTP_VERIFIED',
+    },
   });
-
-  if (finalizeError) {
-    await supabase.auth.signOut().catch(() => null);
-    return NextResponse.json(
-      {
-        ok: false,
-        code: 'PROFILE_PROVISIONING_FAILED',
-        error: 'Email verified, but saving your Business Owner profile failed. Please contact support or try verifying again.',
-      },
-      { status: 500 }
-    );
-  }
-
-  // End temporary OTP session so the Owner logs in cleanly with their registered Email + Password
-  await supabase.auth.signOut().catch(() => null);
 
   return NextResponse.json({
     ok: true,
-    message: 'Your Business Owner account has been created successfully.',
+    message: 'Email Verified Successfully',
   });
 }

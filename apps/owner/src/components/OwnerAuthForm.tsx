@@ -1,20 +1,56 @@
 'use client';
 
-import React, { Suspense, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { ownerLoginSchema, ownerRegisterSchema } from '@promo/validations';
+import { ownerLoginSchema, ownerStep1Schema } from '@promo/validations';
 import { createBrowserSupabaseClient, isSupabaseConfigured } from '@promo/supabase';
 import { BrandMark, DisconnectedNoticeModal, UxitechAttribution } from '@promo/shared-ui';
-import { Lock, Mail, User, Building2, Phone, MapPin, ArrowRight, Eye, Loader2, CheckCircle2 } from 'lucide-react';
+import {
+  ArrowRight,
+  Building2,
+  Eye,
+  Globe,
+  Loader2,
+  Lock,
+  Mail,
+  MapPin,
+  Phone,
+  User,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { OwnerOtpVerifyPanel } from './OwnerOtpVerifyPanel';
+import { OwnerPasswordStepPanel } from './OwnerPasswordStepPanel';
 
 type LoginValues = z.infer<typeof ownerLoginSchema>;
-type RegisterValues = z.infer<typeof ownerRegisterSchema>;
+type Step1Values = z.input<typeof ownerStep1Schema>;
+type Step1Output = z.output<typeof ownerStep1Schema>;
+
+const PENDING_STORAGE_KEY = 'cc_owner_pending_reg_v1';
+
+const STEP1_DEFAULTS: Step1Output = {
+  fullName: '',
+  businessName: '',
+  businessType: 'BRAND',
+  addressLine1: '',
+  addressLine2: '',
+  city: '',
+  state: '',
+  postalCode: '',
+  country: 'India',
+  websiteUrl: '',
+  email: '',
+  phone: '',
+};
+
+const REGISTRATION_STEPS = [
+  { key: 'details', num: '01', label: 'Business Details' },
+  { key: 'otp', num: '02', label: 'Email Verification' },
+  { key: 'password', num: '03', label: 'Create Password' },
+] as const;
 
 function getSafeNextPath(rawNext: string | null): string {
   if (!rawNext || !rawNext.startsWith('/') || rawNext.startsWith('//')) {
@@ -39,14 +75,16 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
   const [recoveryEmail, setRecoveryEmail] = useState('');
   const [recoverySending, setRecoverySending] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [regStep, setRegStep] = useState<'form' | 'otp' | 'complete'>('form');
+
+  const [regStep, setRegStep] = useState<'details' | 'otp' | 'password' | 'complete'>('details');
+  const [savedStep1, setSavedStep1] = useState<Step1Output>(STEP1_DEFAULTS);
   const [otpPending, setOtpPending] = useState<{
     email: string;
     maskedEmail: string;
     otpLength: number;
     cooldownSeconds: number;
   } | null>(null);
+
   const submitLockRef = useRef(false);
   const supabaseConnected = isSupabaseConfigured();
 
@@ -55,19 +93,74 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
     defaultValues: { email: '', password: '' },
   });
 
-  const registerForm = useForm<RegisterValues>({
-    resolver: zodResolver(ownerRegisterSchema),
-    defaultValues: {
-      fullName: '',
-      businessName: '',
-      businessType: 'BRAND',
-      email: '',
-      phone: '',
-      city: '',
-      password: '',
-      confirmPassword: '',
-    },
+  const registerForm = useForm<Step1Values, unknown, Step1Output>({
+    resolver: zodResolver(ownerStep1Schema),
+    mode: 'onChange',
+    defaultValues: STEP1_DEFAULTS,
   });
+
+  // Restore active Step 3 session or pending non-sensitive Step 2 state across browser refreshes
+  useEffect(() => {
+    if (mode !== 'register' || !supabaseConnected) return;
+    let cancelled = false;
+
+    const restoreState = async () => {
+      try {
+        const res = await fetch('/api/auth/registration-session', { cache: 'no-store' });
+        if (!cancelled && res.ok) {
+          const data = (await res.json()) as {
+            ok?: boolean;
+            verifiedPending?: boolean;
+            maskedEmail?: string;
+            step1?: Step1Output;
+          };
+          if (data.verifiedPending && data.step1) {
+            setSavedStep1(data.step1);
+            registerForm.reset(data.step1);
+            setOtpPending({
+              email: data.step1.email,
+              maskedEmail: data.maskedEmail || 'your verified email',
+              otpLength: 6,
+              cooldownSeconds: 0,
+            });
+            setRegStep('password');
+            return;
+          }
+        }
+      } catch {
+        // Ignore transient network errors on initial restore
+      }
+
+      if (cancelled || typeof window === 'undefined') return;
+      try {
+        const raw = window.sessionStorage.getItem(PENDING_STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as {
+          step?: 'otp';
+          step1?: Step1Output;
+          otpPending?: {
+            email: string;
+            maskedEmail: string;
+            otpLength: number;
+            cooldownSeconds: number;
+          };
+        };
+        if (parsed.step === 'otp' && parsed.step1 && parsed.otpPending) {
+          setSavedStep1(parsed.step1);
+          registerForm.reset(parsed.step1);
+          setOtpPending(parsed.otpPending);
+          setRegStep('otp');
+        }
+      } catch {
+        window.sessionStorage.removeItem(PENDING_STORAGE_KEY);
+      }
+    };
+
+    void restoreState();
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, registerForm, supabaseConnected]);
 
   const handleDisconnectedAttempt = (action: string) => {
     if (!supabaseConnected) {
@@ -84,10 +177,10 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
     void loginForm.handleSubmit(onLoginSubmit)(e);
   };
 
-  const handleRegisterFormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleStep1FormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (submitLockRef.current || loading) return;
-    void registerForm.handleSubmit(onRegisterSubmit)(e);
+    void registerForm.handleSubmit(onStep1Submit)(e);
   };
 
   const onLoginSubmit = async (values: LoginValues) => {
@@ -97,7 +190,6 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
     submitLockRef.current = true;
     setLoading(true);
     setServerError(null);
-    setSuccessMessage(null);
 
     try {
       const response = await fetch('/api/auth/login', {
@@ -128,37 +220,40 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
     }
   };
 
-  const onRegisterSubmit = async (values: RegisterValues) => {
+  const onStep1Submit = async (values: Step1Output) => {
     if (submitLockRef.current || loading) return;
     if (handleDisconnectedAttempt('Business Owner Registration')) return;
 
     submitLockRef.current = true;
     setLoading(true);
     setServerError(null);
-    setSuccessMessage(null);
+
+    const normalizedValues: Step1Output = {
+      ...values,
+      fullName: values.fullName.trim(),
+      businessName: values.businessName.trim(),
+      addressLine1: values.addressLine1.trim(),
+      addressLine2: values.addressLine2?.trim() || '',
+      city: values.city.trim(),
+      state: values.state.trim(),
+      postalCode: values.postalCode.trim(),
+      country: values.country.trim(),
+      websiteUrl: values.websiteUrl?.trim() || '',
+      email: values.email.trim().toLowerCase(),
+      phone: values.phone.trim(),
+    };
 
     try {
-      const normalizedEmail = values.email.trim().toLowerCase();
       const response = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fullName: values.fullName.trim(),
-          businessName: values.businessName.trim(),
-          businessType: values.businessType,
-          email: normalizedEmail,
-          phone: values.phone.trim(),
-          city: values.city.trim(),
-          password: values.password,
-          confirmPassword: values.confirmPassword,
-        }),
+        body: JSON.stringify(normalizedValues),
       });
 
       const payload = (await response.json().catch(() => ({}))) as {
         ok?: boolean;
         code?: string;
         error?: string;
-        message?: string;
         otpLength?: number;
         maskedEmail?: string;
         cooldownSeconds?: number;
@@ -168,22 +263,33 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
         const msg =
           response.status === 429 || payload.code === 'RATE_LIMITED'
             ? 'Registration emails are temporarily limited. Please try again later.'
-            : payload.error || 'Could not complete registration.';
+            : payload.error || 'Could not send email verification code.';
         setServerError(msg);
         toast.error(msg);
         return;
       }
 
-      setOtpPending({
-        email: normalizedEmail,
+      const pendingOtp = {
+        email: normalizedValues.email,
         maskedEmail: payload.maskedEmail || 'your email address',
         otpLength: payload.otpLength ?? 6,
         cooldownSeconds: payload.cooldownSeconds ?? 30,
-      });
+      };
+
+      setSavedStep1(normalizedValues);
+      setOtpPending(pendingOtp);
       setRegStep('otp');
-      toast.success('Verification code sent! Check your email inbox.');
+
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.setItem(
+          PENDING_STORAGE_KEY,
+          JSON.stringify({ step: 'otp', step1: normalizedValues, otpPending: pendingOtp })
+        );
+      }
+
+      toast.success('Verification code sent to your business email!');
     } catch {
-      setServerError('Network error while creating your account. Please try again.');
+      setServerError('Network error while sending verification code. Please try again.');
     } finally {
       submitLockRef.current = false;
       setLoading(false);
@@ -214,36 +320,90 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
     }
   };
 
+  const activeStepIndex =
+    regStep === 'details' ? 0 : regStep === 'otp' ? 1 : regStep === 'password' ? 2 : 3;
+
+  const cardWidthClass =
+    mode === 'register' && regStep === 'details' ? 'max-w-2xl' : 'max-w-md';
+
+  const headerTitle =
+    mode === 'login'
+      ? 'Business Owner Sign In'
+      : regStep === 'complete'
+      ? 'Account Verified'
+      : 'Create Your Business Account';
+
+  const headerSubtitle =
+    mode === 'login'
+      ? 'Manage promotional campaigns and review creator applications.'
+      : regStep === 'details'
+      ? 'Set up your business profile to start publishing promotional campaigns.'
+      : regStep === 'otp'
+      ? 'Step 2 of 3 · Verify your registered business email address.'
+      : regStep === 'password'
+      ? 'Step 3 of 3 · Create a strong password for your Owner Dashboard.'
+      : 'Registration complete · Sign in to open your Business Owner Dashboard.';
+
   return (
-    <div className="flex min-h-[calc(100vh-3rem)] items-center justify-center px-4 py-10">
-      <div className="clay-panel w-full max-w-md p-7 sm:p-9">
+    <div className="flex min-h-[calc(100vh-3rem)] items-center justify-center px-4 py-8 sm:py-10">
+      <div className={`clay-panel w-full ${cardWidthClass} p-6 sm:p-9 transition-all duration-200`}>
         <div className="text-center">
           <div className="mx-auto flex justify-center">
-            <BrandMark size="lg" tone="orange" />
+            <BrandMark size="lg" variant="full" />
           </div>
           <span className="mt-4 inline-block rounded-full bg-[#FFE6D9] px-3 py-1 text-[11px] font-extrabold text-[#C93B1B]">
             CREATORS CAMPAIGN · Business Owner
           </span>
-          <h1 className="mt-2.5 text-2xl font-extrabold text-[#1F1A17]">
-            {mode === 'login' ? 'Business Owner Sign In' : 'Create Business Owner Account'}
-          </h1>
-          <p className="mt-1.5 text-xs text-[#665951]">
-            {mode === 'login'
-              ? 'Manage promotional campaigns and review creator applications.'
-              : 'Register your brand or agency to publish promotional campaigns.'}
-          </p>
+          <h1 className="mt-2.5 text-2xl font-extrabold text-[#1F1A17]">{headerTitle}</h1>
+          <p className="mt-1.5 text-xs text-[#665951]">{headerSubtitle}</p>
         </div>
 
-        {serverError ? (
-          <div role="alert" className="mt-5 rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs font-bold text-rose-700">
-            {serverError}
-          </div>
+        {/* 3-Step Progress Indicator */}
+        {mode === 'register' && regStep !== 'complete' ? (
+          <nav
+            aria-label="Registration progress"
+            className="mt-6 grid grid-cols-3 gap-2 rounded-2xl bg-[#FAF1E8] p-2 border border-[#ECD9C9]"
+          >
+            {REGISTRATION_STEPS.map((item, idx) => {
+              const isCurrent = idx === activeStepIndex;
+              const isCompleted = idx < activeStepIndex;
+              return (
+                <div
+                  key={item.key}
+                  className={`flex flex-col sm:flex-row items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-center transition-all ${
+                    isCurrent
+                      ? 'bg-white text-[#D94524] shadow-[0_4px_12px_rgba(241,90,36,0.14)] ring-1 ring-[#F15A24]/30'
+                      : isCompleted
+                      ? 'bg-emerald-50 text-emerald-800'
+                      : 'text-[#847267]'
+                  }`}
+                >
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-extrabold ${
+                      isCurrent
+                        ? 'bg-[#F15A24] text-white'
+                        : isCompleted
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-[#E5D3C4] text-[#5C4F47]'
+                    }`}
+                  >
+                    {isCompleted ? '✓' : item.num}
+                  </span>
+                  <span className="text-[10px] sm:text-[11px] font-extrabold leading-tight">
+                    {item.label}
+                  </span>
+                </div>
+              );
+            })}
+          </nav>
         ) : null}
 
-        {successMessage ? (
-          <div role="status" className="mt-5 flex items-start gap-2.5 rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs font-bold text-emerald-800">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700 mt-0.5" />
-            <span>{successMessage}</span>
+        {serverError ? (
+          <div
+            role="alert"
+            className="mt-5 rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs font-bold text-rose-700"
+          >
+            {serverError}
           </div>
         ) : null}
 
@@ -294,7 +454,9 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
                   />
                 </div>
                 {loginForm.formState.errors.email ? (
-                  <p className="mt-1 text-[11px] font-bold text-rose-700">{loginForm.formState.errors.email.message}</p>
+                  <p className="mt-1 text-[11px] font-bold text-rose-700">
+                    {loginForm.formState.errors.email.message}
+                  </p>
                 ) : null}
               </div>
 
@@ -322,7 +484,9 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
                   />
                 </div>
                 {loginForm.formState.errors.password ? (
-                  <p className="mt-1 text-[11px] font-bold text-rose-700">{loginForm.formState.errors.password.message}</p>
+                  <p className="mt-1 text-[11px] font-bold text-rose-700">
+                    {loginForm.formState.errors.password.message}
+                  </p>
                 ) : null}
               </div>
 
@@ -351,23 +515,60 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
             initialCooldownSeconds={otpPending.cooldownSeconds}
             onChangeEmail={() => {
               setServerError(null);
-              setRegStep('form');
+              if (typeof window !== 'undefined') {
+                window.sessionStorage.removeItem(PENDING_STORAGE_KEY);
+              }
+              setRegStep('details');
             }}
             onVerified={() => {
               setServerError(null);
-              registerForm.reset();
+              if (typeof window !== 'undefined') {
+                window.sessionStorage.removeItem(PENDING_STORAGE_KEY);
+              }
+              setRegStep('password');
+            }}
+          />
+        ) : regStep === 'password' ? (
+          <OwnerPasswordStepPanel
+            maskedEmail={otpPending?.maskedEmail || 'your verified email'}
+            step1Data={savedStep1}
+            onComplete={() => {
+              setServerError(null);
+              registerForm.reset(STEP1_DEFAULTS);
+              if (typeof window !== 'undefined') {
+                window.sessionStorage.removeItem(PENDING_STORAGE_KEY);
+              }
               setRegStep('complete');
+            }}
+            onRestartRequested={() => {
+              if (typeof window !== 'undefined') {
+                window.sessionStorage.removeItem(PENDING_STORAGE_KEY);
+              }
+              setRegStep('details');
             }}
           />
         ) : regStep === 'complete' ? (
-          <div className="mt-7 space-y-5 text-center">
-            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-5">
-              <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600" />
-              <h2 className="mt-3 text-base font-extrabold text-emerald-950">
-                Your Business Owner account has been created successfully.
+          <div className="otp-step-enter mt-7 space-y-5 text-center">
+            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-6 shadow-[0_10px_24px_rgba(16,185,129,0.12)]">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-[0_8px_18px_rgba(5,150,105,0.28)]">
+                <svg
+                  viewBox="0 0 24 24"
+                  className="h-7 w-7 fill-none stroke-white stroke-[2.5]"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M5 13l4 4L19 7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="otp-check-path"
+                  />
+                </svg>
+              </div>
+              <h2 className="mt-4 text-lg font-extrabold text-emerald-950">
+                Your Business Account Has Been Created!
               </h2>
               <p className="mt-1.5 text-xs leading-relaxed text-emerald-800">
-                Your email is verified and your Business Owner profile is active. Sign in with your registered email and password to launch campaigns.
+                Your email has been verified and your business profile is ready.
               </p>
             </div>
             <Link
@@ -378,128 +579,235 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
             </Link>
           </div>
         ) : (
-          <form onSubmit={handleRegisterFormSubmit} className="mt-7 space-y-3.5" noValidate>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-[#433A34] mb-1">Full Name</label>
-                <div className="relative">
-                  <User className="absolute left-3 top-2.5 h-4 w-4 text-[#847267]" />
-                  <input
-                    type="text"
-                    {...registerForm.register('fullName')}
-                    placeholder="Aarav Kulkarni"
-                    className="clay-input w-full pl-9 pr-3 py-2 text-xs font-semibold"
-                  />
+          <form onSubmit={handleStep1FormSubmit} className="mt-6 space-y-5" noValidate>
+            {/* Section A: Business Information */}
+            <div className="space-y-3.5 rounded-2xl bg-[#FFFDF9]/80 p-4 sm:p-5 border border-[#EAD9CA]">
+              <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#C93B1B]">
+                Section A · Business Information
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#433A34] mb-1">Full Name *</label>
+                  <div className="relative">
+                    <User className="absolute left-3 top-2.5 h-4 w-4 text-[#847267]" />
+                    <input
+                      type="text"
+                      {...registerForm.register('fullName')}
+                      placeholder="Aarav Kulkarni"
+                      className="clay-input w-full pl-9 pr-3 py-2 text-xs font-semibold"
+                    />
+                  </div>
+                  {registerForm.formState.errors.fullName ? (
+                    <p className="mt-1 text-[11px] font-bold text-rose-700">
+                      {registerForm.formState.errors.fullName.message}
+                    </p>
+                  ) : null}
                 </div>
-                {registerForm.formState.errors.fullName ? (
-                  <p className="mt-1 text-[11px] font-bold text-rose-700">{registerForm.formState.errors.fullName.message}</p>
-                ) : null}
+
+                <div>
+                  <label className="block text-xs font-bold text-[#433A34] mb-1">
+                    Business Name *
+                  </label>
+                  <div className="relative">
+                    <Building2 className="absolute left-3 top-2.5 h-4 w-4 text-[#847267]" />
+                    <input
+                      type="text"
+                      {...registerForm.register('businessName')}
+                      placeholder="Velvet Brew Studio"
+                      className="clay-input w-full pl-9 pr-3 py-2 text-xs font-semibold"
+                    />
+                  </div>
+                  {registerForm.formState.errors.businessName ? (
+                    <p className="mt-1 text-[11px] font-bold text-rose-700">
+                      {registerForm.formState.errors.businessName.message}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#433A34] mb-1">
+                    Business Type *
+                  </label>
+                  <select
+                    {...registerForm.register('businessType')}
+                    className="clay-input w-full px-3 py-2 text-xs font-semibold"
+                  >
+                    <option value="BRAND">Brand / Business</option>
+                    <option value="AGENCY">Marketing Agency</option>
+                    <option value="COORDINATOR">Campaign Coordinator</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#433A34] mb-1">
+                    Business Website (Optional)
+                  </label>
+                  <div className="relative">
+                    <Globe className="absolute left-3 top-2.5 h-4 w-4 text-[#847267]" />
+                    <input
+                      type="url"
+                      {...registerForm.register('websiteUrl')}
+                      placeholder="https://yourbrand.in"
+                      className="clay-input w-full pl-9 pr-3 py-2 text-xs font-semibold"
+                    />
+                  </div>
+                  {registerForm.formState.errors.websiteUrl ? (
+                    <p className="mt-1 text-[11px] font-bold text-rose-700">
+                      {registerForm.formState.errors.websiteUrl.message}
+                    </p>
+                  ) : null}
+                </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#433A34] mb-1">Business Name</label>
-                <div className="relative">
-                  <Building2 className="absolute left-3 top-2.5 h-4 w-4 text-[#847267]" />
-                  <input
-                    type="text"
-                    {...registerForm.register('businessName')}
-                    placeholder="Velvet Brew"
-                    className="clay-input w-full pl-9 pr-3 py-2 text-xs font-semibold"
-                  />
-                </div>
-                {registerForm.formState.errors.businessName ? (
-                  <p className="mt-1 text-[11px] font-bold text-rose-700">{registerForm.formState.errors.businessName.message}</p>
-                ) : null}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-[#433A34] mb-1">Business Type</label>
-                <select {...registerForm.register('businessType')} className="clay-input w-full px-3 py-2 text-xs font-semibold">
-                  <option value="BRAND">Brand / Business</option>
-                  <option value="AGENCY">Marketing Agency</option>
-                  <option value="COORDINATOR">Campaign Coordinator</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-[#433A34] mb-1">City</label>
+                <label className="block text-xs font-bold text-[#433A34] mb-1">
+                  Business Address *
+                </label>
                 <div className="relative">
                   <MapPin className="absolute left-3 top-2.5 h-4 w-4 text-[#847267]" />
                   <input
                     type="text"
+                    {...registerForm.register('addressLine1')}
+                    placeholder="Street address, building, or office suite"
+                    className="clay-input w-full pl-9 pr-3 py-2 text-xs font-semibold"
+                  />
+                </div>
+                {registerForm.formState.errors.addressLine1 ? (
+                  <p className="mt-1 text-[11px] font-bold text-rose-700">
+                    {registerForm.formState.errors.addressLine1.message}
+                  </p>
+                ) : null}
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#433A34] mb-1">
+                  Address Line 2 (Optional)
+                </label>
+                <input
+                  type="text"
+                  {...registerForm.register('addressLine2')}
+                  placeholder="Floor, landmark, industrial area"
+                  className="clay-input w-full px-3 py-2 text-xs font-semibold"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#433A34] mb-1">City *</label>
+                  <input
+                    type="text"
                     {...registerForm.register('city')}
                     placeholder="Hyderabad"
-                    className="clay-input w-full pl-9 pr-3 py-2 text-xs font-semibold"
+                    className="clay-input w-full px-3 py-2 text-xs font-semibold"
                   />
+                  {registerForm.formState.errors.city ? (
+                    <p className="mt-1 text-[11px] font-bold text-rose-700">
+                      {registerForm.formState.errors.city.message}
+                    </p>
+                  ) : null}
                 </div>
-                {registerForm.formState.errors.city ? (
-                  <p className="mt-1 text-[11px] font-bold text-rose-700">{registerForm.formState.errors.city.message}</p>
-                ) : null}
-              </div>
-            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-[#433A34] mb-1">Work Email</label>
-                <input
-                  type="email"
-                  {...registerForm.register('email')}
-                  placeholder="name@brand.in"
-                  className="clay-input w-full px-3 py-2 text-xs font-semibold"
-                />
-                {registerForm.formState.errors.email ? (
-                  <p className="mt-1 text-[11px] font-bold text-rose-700">{registerForm.formState.errors.email.message}</p>
-                ) : null}
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-[#433A34] mb-1">Mobile Number</label>
-                <div className="relative">
-                  <Phone className="absolute left-3 top-2.5 h-4 w-4 text-[#847267]" />
+                <div>
+                  <label className="block text-xs font-bold text-[#433A34] mb-1">State *</label>
                   <input
-                    type="tel"
-                    {...registerForm.register('phone')}
-                    placeholder="+91 98490 11223"
-                    className="clay-input w-full pl-9 pr-3 py-2 text-xs font-semibold"
+                    type="text"
+                    {...registerForm.register('state')}
+                    placeholder="Telangana"
+                    className="clay-input w-full px-3 py-2 text-xs font-semibold"
                   />
+                  {registerForm.formState.errors.state ? (
+                    <p className="mt-1 text-[11px] font-bold text-rose-700">
+                      {registerForm.formState.errors.state.message}
+                    </p>
+                  ) : null}
                 </div>
-                {registerForm.formState.errors.phone ? (
-                  <p className="mt-1 text-[11px] font-bold text-rose-700">{registerForm.formState.errors.phone.message}</p>
-                ) : null}
+
+                <div>
+                  <label className="block text-xs font-bold text-[#433A34] mb-1">PIN Code *</label>
+                  <input
+                    type="text"
+                    {...registerForm.register('postalCode')}
+                    placeholder="500033"
+                    className="clay-input w-full px-3 py-2 text-xs font-semibold"
+                  />
+                  {registerForm.formState.errors.postalCode ? (
+                    <p className="mt-1 text-[11px] font-bold text-rose-700">
+                      {registerForm.formState.errors.postalCode.message}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#433A34] mb-1">Country *</label>
+                  <input
+                    type="text"
+                    {...registerForm.register('country')}
+                    placeholder="India"
+                    className="clay-input w-full px-3 py-2 text-xs font-semibold"
+                  />
+                  {registerForm.formState.errors.country ? (
+                    <p className="mt-1 text-[11px] font-bold text-rose-700">
+                      {registerForm.formState.errors.country.message}
+                    </p>
+                  ) : null}
+                </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-[#433A34] mb-1">Password</label>
-                <input
-                  type="password"
-                  {...registerForm.register('password')}
-                  placeholder="Min 8 chars, letter & number"
-                  className="clay-input w-full px-3 py-2 text-xs font-semibold"
-                />
-                {registerForm.formState.errors.password ? (
-                  <p className="mt-1 text-[11px] font-bold text-rose-700">{registerForm.formState.errors.password.message}</p>
-                ) : null}
+            {/* Section B: Contact Information */}
+            <div className="space-y-3.5 rounded-2xl bg-[#FFFDF9]/80 p-4 sm:p-5 border border-[#EAD9CA]">
+              <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#C93B1B]">
+                Section B · Contact Information
               </div>
-              <div>
-                <label className="block text-xs font-bold text-[#433A34] mb-1">Confirm Password</label>
-                <input
-                  type="password"
-                  {...registerForm.register('confirmPassword')}
-                  placeholder="Re-enter password"
-                  className="clay-input w-full px-3 py-2 text-xs font-semibold"
-                />
-                {registerForm.formState.errors.confirmPassword ? (
-                  <p className="mt-1 text-[11px] font-bold text-rose-700">{registerForm.formState.errors.confirmPassword.message}</p>
-                ) : null}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#433A34] mb-1">Work Email *</label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-2.5 h-4 w-4 text-[#847267]" />
+                    <input
+                      type="email"
+                      {...registerForm.register('email')}
+                      placeholder="owner@brand.in"
+                      className="clay-input w-full pl-9 pr-3 py-2 text-xs font-semibold"
+                    />
+                  </div>
+                  {registerForm.formState.errors.email ? (
+                    <p className="mt-1 text-[11px] font-bold text-rose-700">
+                      {registerForm.formState.errors.email.message}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#433A34] mb-1">
+                    Mobile Number *
+                  </label>
+                  <div className="relative">
+                    <Phone className="absolute left-3 top-2.5 h-4 w-4 text-[#847267]" />
+                    <input
+                      type="tel"
+                      {...registerForm.register('phone')}
+                      placeholder="+91 98490 11223"
+                      className="clay-input w-full pl-9 pr-3 py-2 text-xs font-semibold"
+                    />
+                  </div>
+                  {registerForm.formState.errors.phone ? (
+                    <p className="mt-1 text-[11px] font-bold text-rose-700">
+                      {registerForm.formState.errors.phone.message}
+                    </p>
+                  ) : null}
+                </div>
               </div>
             </div>
 
             <button
               type="submit"
-              disabled={loading}
-              className="clay-btn-primary mt-2 flex w-full items-center justify-center gap-2 py-3 text-xs font-bold disabled:opacity-60"
+              disabled={!registerForm.formState.isValid || loading}
+              className="clay-btn-primary flex w-full items-center justify-center gap-2 py-3.5 text-xs font-bold disabled:opacity-55"
             >
               {loading ? (
                 <>
@@ -507,7 +815,7 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
                 </>
               ) : (
                 <>
-                  Create Account &amp; Send OTP <ArrowRight className="h-4 w-4" />
+                  Continue – Verify Email <ArrowRight className="h-4 w-4" />
                 </>
               )}
             </button>

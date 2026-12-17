@@ -2,9 +2,42 @@ export type AuthRole = 'ADMIN' | 'OWNER';
 
 export type SocialPlatform = 'INSTAGRAM' | 'YOUTUBE' | 'BOTH' | 'OTHER';
 
-export type PromotionType = 'PAID' | 'BARTER' | 'HYBRID';
+export type PromotionType = 'PAID' | 'BARTER' | 'PRODUCT' | 'CUSTOM' | 'HYBRID';
 
-export type BudgetMode = 'FIXED' | 'NEGOTIABLE';
+export type BudgetMode = 'FIXED' | 'NEGOTIABLE' | 'PROFILE_BASED';
+
+export type RequirementInputType =
+  | 'SHORT_TEXT'
+  | 'LONG_TEXT'
+  | 'NUMBER'
+  | 'EMAIL'
+  | 'PHONE'
+  | 'URL'
+  | 'YES_NO'
+  | 'SINGLE_SELECT'
+  | 'MULTI_SELECT'
+  | 'DATE';
+
+export interface CampaignRequirement {
+  id: string;
+  campaignId?: string;
+  title: string;
+  description: string;
+  inputType: RequirementInputType;
+  options: string[];
+  isRequired: boolean;
+  displayOrder: number;
+}
+
+export interface ApplicationCustomAnswer {
+  requirementId: string;
+  title: string;
+  description?: string;
+  inputType: RequirementInputType;
+  options?: string[];
+  isRequired: boolean;
+  value: string | string[] | number | boolean | null;
+}
 
 export type CampaignStatus =
   | 'DRAFT'
@@ -37,10 +70,16 @@ export interface BusinessOwner {
   businessName: string;
   businessType: 'BRAND' | 'AGENCY' | 'COORDINATOR';
   phone: string;
+  addressLine1?: string;
+  addressLine2?: string;
   city: string;
+  state?: string;
+  postalCode?: string;
+  country?: string;
   websiteUrl?: string;
   description: string;
   isActive: boolean;
+  accountStatus?: string;
   campaignsCount: number;
   createdAt: string;
 }
@@ -54,9 +93,12 @@ export interface Campaign {
   description: string;
   platform: SocialPlatform;
   promotionType: PromotionType;
+  customPromotionType?: string | null;
   location: string;
   budget: number;
+  budgetMax?: number | null;
   budgetMode: BudgetMode;
+  requirements?: CampaignRequirement[];
   requiredInfluencerCount: number;
   filledSlots: number;
   startDate: string;
@@ -91,6 +133,8 @@ export interface InfluencerApplication {
   availability: string;
   preferredTimings: string;
   additionalNotes: string;
+  customAnswers?: ApplicationCustomAnswer[];
+  requirementsSnapshot?: CampaignRequirement[];
   status: ApplicationStatus;
   submittedAt: string;
 }

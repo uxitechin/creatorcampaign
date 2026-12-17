@@ -1,5 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { influencerApplicationSchema } from '@promo/validations';
+import {
+  influencerApplicationSchema,
+  validateDynamicRequirementAnswers,
+  type DynamicRequirementSpec,
+} from '@promo/validations';
+import { mapDbRequirementToModel } from '@promo/shared-types';
 import { SUPABASE_DISCONNECTED_MESSAGE } from '@promo/supabase';
 import { createSupabaseAdminClient } from '@promo/supabase/admin';
 import {
@@ -34,21 +39,9 @@ export async function POST(request: NextRequest) {
     }
 
     const rawBody = await request.json().catch(() => null);
-    if (!rawBody) {
+    if (!rawBody || typeof rawBody !== 'object') {
       return NextResponse.json(
         { ok: false, error: 'Invalid JSON request payload.' },
-        { status: 400 }
-      );
-    }
-
-    const parsed = influencerApplicationSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return NextResponse.json(
-        {
-          ok: false,
-          error: parsed.error.issues[0]?.message || 'Invalid application input.',
-          issues: parsed.error.flatten().fieldErrors,
-        },
         { status: 400 }
       );
     }
@@ -65,22 +58,38 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const v = parsed.data;
-    if (!isValidUuid(v.campaignId)) {
+    const campaignId = String((rawBody as Record<string, unknown>).campaignId ?? '');
+    if (!isValidUuid(campaignId)) {
       return NextResponse.json({ ok: false, error: 'Campaign not found.' }, { status: 404 });
     }
 
-    // Derive owner_id strictly from the published campaign record in PostgreSQL.
-    const { data: campaign, error: campError } = await admin
-      .from('campaigns')
-      .select(
-        'id, owner_id, publisher_id, title, budget, budget_mode, status, application_deadline, required_influencer_count, filled_slots'
-      )
-      .eq('id', v.campaignId)
-      .maybeSingle();
+    // Fetch trusted campaign & its saved requirements strictly from PostgreSQL
+    const [
+      { data: campaign, error: campError },
+      { data: reqRows, error: reqError },
+    ] = await Promise.all([
+      admin
+        .from('campaigns')
+        .select(
+          'id, owner_id, publisher_id, title, platform, budget, budget_max, budget_mode, status, application_deadline, required_influencer_count, filled_slots'
+        )
+        .eq('id', campaignId)
+        .maybeSingle(),
+      admin
+        .from('campaign_requirements')
+        .select('id, campaign_id, title, description, input_type, options, is_required, display_order')
+        .eq('campaign_id', campaignId)
+        .order('display_order', { ascending: true }),
+    ]);
 
     if (campError || !campaign) {
       return NextResponse.json({ ok: false, error: 'Campaign not found.' }, { status: 404 });
+    }
+    if (reqError) {
+      return NextResponse.json(
+        { ok: false, error: 'Unable to load campaign requirements. Please try again.' },
+        { status: 500 }
+      );
     }
 
     if (campaign.status !== 'PUBLISHED' && campaign.status !== 'ACTIVE') {
@@ -110,9 +119,47 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (campaign.budget_mode === 'FIXED' && !v.budgetAccepted) {
+    // Override platform, budgetMode, and campaignBudget from trusted DB row so client cannot spoof rules
+    const trustedValidationPayload = {
+      ...(rawBody as Record<string, unknown>),
+      campaignId: campaign.id,
+      platform: campaign.platform,
+      budgetMode: campaign.budget_mode,
+      campaignBudget: Number(campaign.budget ?? 0),
+    };
+
+    const parsed = influencerApplicationSchema.safeParse(trustedValidationPayload);
+    if (!parsed.success) {
       return NextResponse.json(
-        { ok: false, error: 'You must accept the fixed campaign budget to apply.' },
+        {
+          ok: false,
+          error: parsed.error.issues[0]?.message || 'Invalid application input.',
+          issues: parsed.error.flatten().fieldErrors,
+        },
+        { status: 400 }
+      );
+    }
+
+    const v = parsed.data;
+    const mappedRequirements = (reqRows ?? []).map((r) => mapDbRequirementToModel(r));
+    const specs: DynamicRequirementSpec[] = mappedRequirements.map((r) => ({
+      id: r.id,
+      title: r.title,
+      description: r.description,
+      inputType: r.inputType,
+      options: r.options,
+      isRequired: r.isRequired,
+    }));
+
+    const dynamicResult = validateDynamicRequirementAnswers(specs, v.customAnswers ?? {});
+    if (!dynamicResult.valid) {
+      const firstErr = Object.values(dynamicResult.errorsById)[0];
+      return NextResponse.json(
+        {
+          ok: false,
+          error: firstErr || 'Please complete all mandatory campaign requirements.',
+          requirementErrors: dynamicResult.errorsById,
+        },
         { status: 400 }
       );
     }
@@ -125,7 +172,48 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const normalizedEmail = v.email.trim().toLowerCase();
+    // Extract optional email / city if provided via dynamic EMAIL requirement or legacy field
+    const emailFromReq = dynamicResult.structuredAnswers.find(
+      (a) => a.inputType === 'EMAIL' && typeof a.value === 'string' && a.value.trim()
+    );
+    const normalizedEmail = String(emailFromReq?.value || v.email || '')
+      .trim()
+      .toLowerCase();
+
+    const cityFromReq = dynamicResult.structuredAnswers.find(
+      (a) =>
+        typeof a.value === 'string' &&
+        a.value.trim() &&
+        /city|location/i.test(a.title)
+    );
+    const derivedLocation = String(v.location || cityFromReq?.value || '').trim();
+
+    const cleanPhoneDigits = v.mobileNumber.replace(/[^0-9]/g, '');
+    if (cleanPhoneDigits.length >= 8) {
+      const { data: existingApps } = await admin
+        .from('campaign_applications')
+        .select('id, mobile_number')
+        .eq('campaign_id', campaign.id);
+      const dupMobile = (existingApps ?? []).some(
+        (row) => String(row.mobile_number ?? '').replace(/[^0-9]/g, '') === cleanPhoneDigits
+      );
+      if (dupMobile) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: 'An application with this mobile number has already been submitted for this campaign.',
+          },
+          { status: 409 }
+        );
+      }
+    }
+
+    const isInstagramIncluded =
+      campaign.platform === 'INSTAGRAM' ||
+      campaign.platform === 'BOTH' ||
+      campaign.platform === 'OTHER';
+    const isYouTubeIncluded =
+      campaign.platform === 'YOUTUBE' || campaign.platform === 'BOTH';
 
     const { data: inserted, error: insertError } = await admin
       .from('campaign_applications')
@@ -135,21 +223,36 @@ export async function POST(request: NextRequest) {
         full_name: v.fullName,
         mobile_number: v.mobileNumber,
         email: normalizedEmail,
-        location: v.location,
-        instagram_url: v.instagramUrl || null,
-        instagram_followers: v.instagramFollowers,
-        youtube_url: v.youtubeUrl || null,
-        youtube_subscribers: v.youtubeSubscribers,
+        location: derivedLocation,
+        instagram_url: v.instagramUrl,
+        instagram_followers: isInstagramIncluded ? v.instagramFollowers : 0,
+        youtube_url: isYouTubeIncluded && v.youtubeUrl ? v.youtubeUrl : null,
+        youtube_subscribers: isYouTubeIncluded ? v.youtubeSubscribers : 0,
         other_social_links: v.otherSocialLinks || null,
-        campaign_budget: Number(campaign.budget ?? v.campaignBudget),
+        campaign_budget: Number(campaign.budget ?? 0),
+        budget_mode: campaign.budget_mode,
         expected_charges:
           campaign.budget_mode === 'FIXED'
-            ? Number(campaign.budget ?? v.campaignBudget)
-            : Number(v.expectedCharges ?? 0),
-        budget_accepted: campaign.budget_mode === 'FIXED' ? Boolean(v.budgetAccepted) : true,
-        availability: v.availability,
-        preferred_timings: v.preferredTimings,
+            ? Number(campaign.budget ?? 0)
+            : campaign.budget_mode === 'NEGOTIABLE'
+            ? Number(v.expectedCharges ?? 0)
+            : null,
+        budget_accepted: campaign.budget_mode === 'FIXED' ? Boolean(v.budgetAccepted) : false,
+        availability: v.availability || '',
+        preferred_timings: v.preferredTimings || '',
         additional_notes: v.additionalNotes || null,
+        custom_answers: dynamicResult.structuredAnswers,
+        requirements_snapshot: mappedRequirements,
+        snapshot_followers: v.instagramFollowers,
+        snapshot_profile: {
+          fullName: v.fullName,
+          mobileNumber: v.mobileNumber,
+          instagramUrl: v.instagramUrl,
+          instagramFollowers: v.instagramFollowers,
+          youtubeUrl: isYouTubeIncluded ? v.youtubeUrl || null : null,
+          youtubeSubscribers: isYouTubeIncluded ? v.youtubeSubscribers : 0,
+          budgetMode: campaign.budget_mode,
+        },
         status: 'SUBMITTED',
       })
       .select('id')
@@ -160,7 +263,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(
           {
             ok: false,
-            error: 'An application with this email has already been submitted for this campaign.',
+            error: 'An application with this contact details has already been submitted for this campaign.',
           },
           { status: 409 }
         );
@@ -171,7 +274,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // trg_sync_campaign_counters_and_notify updates applications_count, filled_slots, and owner notifications atomically.
     return NextResponse.json({ ok: true, applicationId: inserted.id }, { status: 201 });
   } catch {
     return NextResponse.json(

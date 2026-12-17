@@ -1,0 +1,2 @@
+ALTER TYPE public.campaign_type ADD VALUE IF NOT EXISTS 'PRODUCT';
+ALTER TYPE public.campaign_type ADD VALUE IF NOT EXISTS 'CUSTOM';

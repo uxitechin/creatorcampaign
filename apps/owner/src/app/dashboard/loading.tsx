@@ -1,11 +1,16 @@
+import { BrandMark } from '@promo/shared-ui';
+
 export default function OwnerDashboardLoading() {
   return (
     <div className="space-y-6 animate-pulse" aria-busy="true" aria-label="Loading owner dashboard">
       <div className="clay-panel p-5 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-3">
-          <div className="h-5 w-36 rounded-full bg-[#EFE0D3]" />
-          <div className="h-8 w-64 rounded-xl bg-[#EFE0D3]" />
-          <div className="h-4 w-80 max-w-full rounded-lg bg-[#F5EAE1]" />
+        <div className="flex items-center gap-4">
+          <BrandMark size="md" variant="compact" />
+          <div className="space-y-3">
+            <div className="h-5 w-36 rounded-full bg-[#EFE0D3]" />
+            <div className="h-8 w-64 rounded-xl bg-[#EFE0D3]" />
+            <div className="h-4 w-80 max-w-full rounded-lg bg-[#F5EAE1]" />
+          </div>
         </div>
         <div className="h-11 w-44 rounded-full bg-[#EFE0D3]" />
       </div>

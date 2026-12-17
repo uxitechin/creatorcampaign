@@ -10,7 +10,7 @@ export function PublicFooter() {
         <div className="grid grid-cols-1 gap-8 md:grid-cols-3">
           <div>
             <div className="flex items-center gap-3">
-              <BrandMark size="sm" tone="orange" />
+              <BrandMark size="lg" variant="full" className="h-14 w-14 sm:h-16 sm:w-16" />
               <span className="text-base font-extrabold text-[#1F1A17]">CREATORS CAMPAIGN</span>
             </div>
             <p className="mt-3 text-xs leading-relaxed text-[#665951]">

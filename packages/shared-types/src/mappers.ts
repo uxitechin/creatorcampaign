@@ -1,15 +1,18 @@
 import type {
+  ApplicationCustomAnswer,
   ApplicationStatus,
   AuditLogEntry,
   BudgetMode,
   BusinessOwner,
   Campaign,
   CampaignCategory,
+  CampaignRequirement,
   CampaignStatus,
   InfluencerApplication,
   PlatformSettings,
   PortalNotification,
   PromotionType,
+  RequirementInputType,
   SocialPlatform,
 } from './index';
 
@@ -43,16 +46,60 @@ export function normalizePlatform(value: unknown): SocialPlatform {
 
 export function normalizePromotionType(value: unknown): PromotionType {
   const s = String(value ?? '').toUpperCase();
-  if (s === 'PAID' || s === 'BARTER' || s === 'HYBRID') return s;
+  if (s === 'PAID' || s === 'BARTER' || s === 'PRODUCT' || s === 'CUSTOM' || s === 'HYBRID') {
+    return s;
+  }
   return 'PAID';
 }
 
 export function normalizeBudgetMode(value: unknown): BudgetMode {
-  return String(value ?? '').toUpperCase() === 'NEGOTIABLE' ? 'NEGOTIABLE' : 'FIXED';
+  const s = String(value ?? '').toUpperCase();
+  if (s === 'NEGOTIABLE') return 'NEGOTIABLE';
+  if (s === 'PROFILE_BASED') return 'PROFILE_BASED';
+  return 'FIXED';
 }
 
-export function mapDbCampaignToModel(row: DbRow, options?: { stripOwnership?: boolean }): Campaign {
+const VALID_INPUT_TYPES = new Set<RequirementInputType>([
+  'SHORT_TEXT',
+  'LONG_TEXT',
+  'NUMBER',
+  'EMAIL',
+  'PHONE',
+  'URL',
+  'YES_NO',
+  'SINGLE_SELECT',
+  'MULTI_SELECT',
+  'DATE',
+]);
+
+export function mapDbRequirementToModel(row: DbRow): CampaignRequirement {
+  const rawType = String(row.input_type ?? row.inputType ?? 'SHORT_TEXT').toUpperCase() as RequirementInputType;
+  const inputType: RequirementInputType = VALID_INPUT_TYPES.has(rawType) ? rawType : 'SHORT_TEXT';
+  const rawOpts = Array.isArray(row.options) ? row.options : [];
+  return {
+    id: String(row.id ?? ''),
+    campaignId: row.campaign_id ? String(row.campaign_id) : undefined,
+    title: String(row.title ?? ''),
+    description: String(row.description ?? ''),
+    inputType,
+    options: rawOpts.map((item) => String(item ?? '').trim()).filter(Boolean),
+    isRequired: row.is_required !== undefined ? Boolean(row.is_required) : Boolean(row.isRequired ?? true),
+    displayOrder: Number(row.display_order ?? row.displayOrder ?? 0),
+  };
+}
+
+export function mapDbCampaignToModel(
+  row: DbRow,
+  options?: { stripOwnership?: boolean; requirements?: CampaignRequirement[] }
+): Campaign {
   const stripOwnership = Boolean(options?.stripOwnership);
+  const embeddedReqs = Array.isArray(row.campaign_requirements)
+    ? (row.campaign_requirements as DbRow[])
+        .map((req) => mapDbRequirementToModel(req))
+        .sort((a, b) => a.displayOrder - b.displayOrder)
+    : undefined;
+  const requirements = options?.requirements ?? embeddedReqs;
+
   return {
     id: String(row.id),
     ownerId: stripOwnership ? '' : String(row.owner_id ?? row.publisher_id ?? ''),
@@ -62,8 +109,11 @@ export function mapDbCampaignToModel(row: DbRow, options?: { stripOwnership?: bo
     description: String(row.description ?? ''),
     platform: normalizePlatform(row.platform),
     promotionType: normalizePromotionType(row.campaign_type),
+    customPromotionType: row.custom_promotion_type ? String(row.custom_promotion_type) : null,
     location: String(row.location ?? ''),
     budget: Number(row.budget ?? 0),
+    budgetMax:
+      row.budget_max !== null && row.budget_max !== undefined ? Number(row.budget_max) : null,
     budgetMode: normalizeBudgetMode(row.budget_mode),
     requiredInfluencerCount: Number(row.required_influencer_count ?? 1),
     filledSlots: Number(row.filled_slots ?? 0),
@@ -76,6 +126,7 @@ export function mapDbCampaignToModel(row: DbRow, options?: { stripOwnership?: bo
     rejectionReason: row.rejection_reason ?? null,
     applicationsCount: Number(row.applications_count ?? 0),
     createdAt: String(row.created_at ?? new Date().toISOString()),
+    requirements,
   };
 }
 
@@ -84,6 +135,23 @@ export function mapDbApplicationToModel(
   campaignMeta?: { title?: string; businessName?: string; budgetMode?: BudgetMode }
 ): InfluencerApplication {
   const joinedCampaign = (row.campaigns ?? row.campaign ?? null) as DbRow | null;
+  const rawAnswers = Array.isArray(row.custom_answers) ? (row.custom_answers as DbRow[]) : [];
+  const customAnswers: ApplicationCustomAnswer[] = rawAnswers.map((ans) => ({
+    requirementId: String(ans.requirementId ?? ans.requirement_id ?? ''),
+    title: String(ans.title ?? ''),
+    description: ans.description ? String(ans.description) : undefined,
+    inputType: VALID_INPUT_TYPES.has(String(ans.inputType ?? ans.input_type ?? 'SHORT_TEXT') as RequirementInputType)
+      ? (String(ans.inputType ?? ans.input_type ?? 'SHORT_TEXT') as RequirementInputType)
+      : 'SHORT_TEXT',
+    options: Array.isArray(ans.options) ? ans.options.map((o) => String(o)) : undefined,
+    isRequired: Boolean(ans.isRequired ?? ans.is_required ?? false),
+    value: (ans.value ?? null) as ApplicationCustomAnswer['value'],
+  }));
+
+  const rawSnapshot = Array.isArray(row.requirements_snapshot)
+    ? (row.requirements_snapshot as DbRow[]).map((r) => mapDbRequirementToModel(r))
+    : [];
+
   return {
     id: String(row.id),
     campaignId: String(row.campaign_id),
@@ -99,12 +167,14 @@ export function mapDbApplicationToModel(
     youtubeSubscribers: Number(row.youtube_subscribers ?? 0),
     otherSocialLinks: row.other_social_links ?? undefined,
     campaignBudget: Number(row.campaign_budget ?? 0),
-    budgetMode: normalizeBudgetMode(campaignMeta?.budgetMode ?? joinedCampaign?.budget_mode),
+    budgetMode: normalizeBudgetMode(row.budget_mode ?? campaignMeta?.budgetMode ?? joinedCampaign?.budget_mode),
     expectedCharges: row.expected_charges !== null && row.expected_charges !== undefined ? Number(row.expected_charges) : null,
     budgetAccepted: Boolean(row.budget_accepted),
     availability: String(row.availability ?? ''),
     preferredTimings: String(row.preferred_timings ?? ''),
     additionalNotes: String(row.additional_notes ?? ''),
+    customAnswers,
+    requirementsSnapshot: rawSnapshot,
     status: normalizeApplicationStatus(row.status),
     submittedAt: String(row.applied_at ?? row.created_at ?? new Date().toISOString()),
   };
@@ -119,15 +189,21 @@ export function mapDbOwnerToModel(row: DbRow, campaignsCount = 0): BusinessOwner
   return {
     id: String(row.id),
     userId: String(row.user_id),
-    fullName: String(profile.full_name ?? row.organization_name ?? 'Business Owner'),
-    email: String(profile.email ?? ''),
+    fullName: String(row.full_name ?? profile.full_name ?? row.organization_name ?? 'Business Owner'),
+    email: String(row.work_email ?? profile.email ?? ''),
     businessName: String(row.organization_name ?? 'Brand Partner'),
     businessType,
     phone: String(row.phone ?? profile.phone ?? ''),
+    addressLine1: row.address_line_1 ?? undefined,
+    addressLine2: row.address_line_2 ?? undefined,
     city: String(row.city ?? profile.city ?? ''),
+    state: row.state ?? undefined,
+    postalCode: row.postal_code ?? undefined,
+    country: row.country ?? undefined,
     websiteUrl: row.website_url ?? undefined,
     description: String(row.description ?? ''),
     isActive: profile.is_active !== false && profile.is_suspended !== true,
+    accountStatus: row.account_status ? String(row.account_status) : undefined,
     campaignsCount,
     createdAt: String(row.created_at ?? new Date().toISOString()),
   };

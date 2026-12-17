@@ -60,7 +60,7 @@ export default function OwnerResetPasswordPage() {
       <div className="clay-panel w-full max-w-md p-7 sm:p-9 space-y-6">
         <div className="text-center">
           <div className="mx-auto flex justify-center">
-            <BrandMark size="lg" tone="orange" />
+            <BrandMark size="lg" variant="full" />
           </div>
           <h1 className="mt-4 text-2xl font-extrabold text-[#1F1A17]">Set New Owner Password</h1>
           <p className="mt-1 text-xs text-[#665951]">

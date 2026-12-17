@@ -1,6 +1,6 @@
 import React from 'react';
 import { fetchOwnerWorkspaceData } from '@/lib/owner-queries';
-import { OwnerActionButton, formatCompactNumber, formatCurrency } from '@promo/shared-ui';
+import { OwnerActionButton, formatBudgetModeLabel, formatCompactNumber, formatCurrency } from '@promo/shared-ui';
 import { CheckCircle2, Mail, Phone, ExternalLink, Users } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
@@ -45,9 +45,13 @@ export default async function SelectedInfluencersPage() {
                   <p className="text-xs font-semibold text-[#665951]">{app.campaignTitle} · {app.location}</p>
                 </div>
                 <div className="text-right">
-                  <span className="text-[10px] font-bold text-[#665951] block">Agreed Rate</span>
+                  <span className="text-[10px] font-bold text-[#665951] block">
+                    {app.budgetMode === 'PROFILE_BASED' ? formatBudgetModeLabel(app.budgetMode) : 'Agreed Rate'}
+                  </span>
                   <strong className="text-lg font-extrabold text-[#0A7D53]">
-                    {formatCurrency(app.expectedCharges ?? app.campaignBudget)}
+                    {app.budgetMode === 'PROFILE_BASED' && !app.expectedCharges
+                      ? 'Profile-Based'
+                      : formatCurrency(app.expectedCharges ?? app.campaignBudget)}
                   </strong>
                 </div>
               </div>

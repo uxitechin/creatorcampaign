@@ -4,9 +4,8 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createBrowserSupabaseClient } from '@promo/supabase';
-import { UxitechAttribution } from '@promo/shared-ui';
+import { BrandMark, UxitechAttribution } from '@promo/shared-ui';
 import {
-  ShieldCheck,
   LayoutDashboard,
   Building2,
   Megaphone,
@@ -105,9 +104,7 @@ export function AdminShell({
       {/* Mobile Header */}
       <div className="neu-card flex items-center justify-between px-4 py-3 lg:hidden">
         <Link href="/dashboard" className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
-            <ShieldCheck className="h-4 w-4" />
-          </div>
+          <BrandMark size="sm" variant="compact" />
           <div>
             <div className="text-sm font-extrabold text-slate-900">CREATORS CAMPAIGN Admin</div>
             <div className="text-[10px] font-bold text-indigo-700">Platform Governance</div>
@@ -165,9 +162,7 @@ export function AdminShell({
       <aside className="hidden lg:flex w-72 shrink-0 flex-col justify-between neu-surface p-5">
         <div className="space-y-6">
           <Link href="/dashboard" className="flex items-center gap-3 px-1">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-600 text-white shadow-[4px_4px_12px_rgba(79,70,229,0.3),-3px_-3px_8px_#ffffff]">
-              <ShieldCheck className="h-5 w-5" />
-            </div>
+            <BrandMark size="md" variant="compact" />
             <div>
               <span className="block text-base font-extrabold tracking-tight text-slate-900">
                 CREATORS CAMPAIGN
@@ -239,7 +234,10 @@ export function AdminShell({
       <main className="flex-1 min-w-0 flex flex-col justify-between">
         <div>{children}</div>
         <footer className="mt-8 border-t border-slate-300/60 pt-5 pb-2 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] font-medium text-slate-600">
-          <span>© 2026 CREATORS CAMPAIGN · Platform Governance</span>
+          <span className="inline-flex items-center gap-2">
+            <BrandMark size="sm" variant="compact" className="h-5 w-5" />
+            <span>© 2026 CREATORS CAMPAIGN · Platform Governance</span>
+          </span>
           <UxitechAttribution tone="slate" />
         </footer>
       </main>

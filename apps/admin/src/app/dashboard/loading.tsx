@@ -1,11 +1,16 @@
+import { BrandMark } from '@promo/shared-ui';
+
 export default function AdminDashboardLoading() {
   return (
     <div className="space-y-6 animate-pulse" aria-busy="true" aria-label="Loading governance dashboard">
       <div className="neu-surface p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-3">
-          <div className="h-5 w-40 rounded-full bg-slate-300/70" />
-          <div className="h-8 w-72 rounded-xl bg-slate-300/70" />
-          <div className="h-4 w-96 max-w-full rounded-lg bg-slate-300/50" />
+        <div className="flex items-center gap-4">
+          <BrandMark size="md" variant="compact" />
+          <div className="space-y-3">
+            <div className="h-5 w-40 rounded-full bg-slate-300/70" />
+            <div className="h-8 w-72 rounded-xl bg-slate-300/70" />
+            <div className="h-4 w-96 max-w-full rounded-lg bg-slate-300/50" />
+          </div>
         </div>
         <div className="h-11 w-44 rounded-xl bg-slate-300/70" />
       </div>
