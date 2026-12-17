@@ -87,9 +87,17 @@ export const ownerRegisterSchema = z.object({
   businessName: z.string().trim().min(2, 'Business name is required'),
   businessType: z.enum(['BRAND', 'AGENCY', 'COORDINATOR']),
   email: z.string().trim().email('Enter a valid work email'),
-  phone: z.string().trim().min(8, 'Enter a valid phone number'),
+  phone: z
+    .string()
+    .trim()
+    .min(8, 'Enter a valid phone number')
+    .max(20, 'Phone number is too long'),
   city: z.string().trim().min(2, 'City is required'),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
+  password: z
+    .string()
+    .min(8, 'Password must be at least 8 characters')
+    .regex(/[A-Za-z]/, 'Password must include at least one letter')
+    .regex(/[0-9]/, 'Password must include at least one number'),
 });
 
 export const adminLoginSchema = z.object({

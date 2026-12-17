@@ -1,11 +1,11 @@
 import React from 'react';
-import { fetchAdminWorkspaceData } from '@/lib/admin-queries';
+import { fetchAdminApplicationsPageData } from '@/lib/admin-queries';
 import { formatCompactNumber, formatCurrency, formatShortDate } from '@promo/shared-ui';
 
 export const dynamic = 'force-dynamic';
 
 export default async function AdminApplicationsPage() {
-  const { applications } = await fetchAdminWorkspaceData();
+  const applications = await fetchAdminApplicationsPageData();
 
   return (
     <div className="space-y-6">

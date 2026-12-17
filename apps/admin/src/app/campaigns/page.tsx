@@ -1,10 +1,10 @@
 import React from 'react';
-import { fetchAdminWorkspaceData } from '@/lib/admin-queries';
+import { fetchAdminCampaignsPageData } from '@/lib/admin-queries';
 import { AdminCampaignsClient } from '@/components/AdminCampaignsClient';
 
 export const dynamic = 'force-dynamic';
 
 export default async function AdminCampaignsPage() {
-  const { campaigns } = await fetchAdminWorkspaceData();
+  const campaigns = await fetchAdminCampaignsPageData();
   return <AdminCampaignsClient initialCampaigns={campaigns} />;
 }

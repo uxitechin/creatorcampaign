@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { Toaster } from 'sonner';
 import { isSupabaseConfigured } from '@promo/supabase';
-import { fetchAdminWorkspaceData } from '@/lib/admin-queries';
+import { fetchAdminShellSummary } from '@/lib/admin-queries';
 import { AdminShell } from '@/components/AdminShell';
 import './globals.css';
 
@@ -19,10 +19,7 @@ export default async function RootLayout({
   children: React.ReactNode;
 }>) {
   const supabaseConnected = isSupabaseConfigured();
-  const data = await fetchAdminWorkspaceData();
-  const pendingApprovalsCount = data.campaigns.filter(
-    (c) => c.status === 'PENDING_APPROVAL'
-  ).length;
+  const data = await fetchAdminShellSummary();
 
   return (
     <html lang="en">
@@ -31,7 +28,7 @@ export default async function RootLayout({
           isConfigured={supabaseConnected}
           adminName={data.adminName}
           adminEmail={data.adminEmail}
-          pendingApprovalsCount={pendingApprovalsCount}
+          pendingApprovalsCount={data.pendingApprovalsCount}
         >
           {children}
         </AdminShell>

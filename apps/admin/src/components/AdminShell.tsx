@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createBrowserSupabaseClient } from '@promo/supabase';
+import { UxitechAttribution } from '@promo/shared-ui';
 import {
   ShieldCheck,
   LayoutDashboard,
@@ -235,7 +236,13 @@ export function AdminShell({
         </div>
       </aside>
 
-      <main className="flex-1 min-w-0">{children}</main>
+      <main className="flex-1 min-w-0 flex flex-col justify-between">
+        <div>{children}</div>
+        <footer className="mt-8 border-t border-slate-300/60 pt-5 pb-2 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] font-medium text-slate-600">
+          <span>© 2026 CREATORS CAMPAIGN · Platform Governance</span>
+          <UxitechAttribution tone="slate" />
+        </footer>
+      </main>
     </div>
   );
 }

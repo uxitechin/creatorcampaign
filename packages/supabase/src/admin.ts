@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
 import type { AuthRole } from '@promo/shared-types';
@@ -5,24 +6,25 @@ import { getSupabasePublicConfig } from './config';
 import { createServerSupabaseClient } from './server';
 
 /**
- * Creates a server-only privileged Supabase admin client using
- * SUPABASE_SERVICE_ROLE_KEY or SUPABASE_SECRET_KEY.
- * Throws if invoked in browser code.
+ * Creates a privileged server-only Supabase admin client using SUPABASE_SERVICE_ROLE_KEY.
+ * Returns null if not configured or if ever called outside the server.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function createSupabaseAdminClient(): SupabaseClient<any> | null {
   if (typeof window !== 'undefined') {
-    throw new Error('createSupabaseAdminClient may only run in trusted server environments.');
+    throw new Error('createSupabaseAdminClient must never be called from browser code.');
   }
-
   const { url } = getSupabasePublicConfig();
-  const secretKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || '').trim();
-  if (!url || !secretKey) {
+  const serviceKey = (
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SECRET_KEY ||
+    ''
+  ).trim();
+  if (!url || !serviceKey) {
     return null;
   }
-
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return createClient<any>(url, secretKey, {
+  return createClient<any>(url, serviceKey, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
@@ -31,9 +33,9 @@ export function createSupabaseAdminClient(): SupabaseClient<any> | null {
 }
 
 export function normalizePortalRole(rawRole: unknown): AuthRole | null {
-  const r = String(rawRole ?? '').toUpperCase();
-  if (r === 'ADMIN' || r === 'SUPER_ADMIN') return 'ADMIN';
-  if (r === 'OWNER' || r === 'PUBLISHER') return 'OWNER';
+  const role = String(rawRole ?? '').toUpperCase();
+  if (role === 'SUPER_ADMIN' || role === 'ADMIN') return 'ADMIN';
+  if (role === 'PUBLISHER' || role === 'OWNER') return 'OWNER';
   return null;
 }
 
@@ -64,75 +66,114 @@ export interface PortalSessionContext {
   } | null;
 }
 
-export async function getAuthenticatedPortalContext(
-  requiredRole: AuthRole
-): Promise<PortalSessionContext | null> {
+type PortalAuthResolution =
+  | { status: 'unconfigured' }
+  | { status: 'unauthenticated' }
+  | { status: 'unauthorized' }
+  | { status: 'no_publisher' }
+  | { status: 'ok'; context: PortalSessionContext };
+
+/**
+ * Request-memoized via React cache() so layout.tsx and page.tsx within one SSR request
+ * execute at most ONE auth.getUser() call and ONE parallel profile lookup.
+ */
+const resolvePortalAuthState = cache(async (requiredRole: AuthRole): Promise<PortalAuthResolution> => {
+  const { isConfigured } = getSupabasePublicConfig();
+  if (!isConfigured) {
+    return { status: 'unconfigured' };
+  }
+
   const supabase = await createServerSupabaseClient();
-  if (!supabase) return null;
+  if (!supabase) {
+    return { status: 'unconfigured' };
+  }
 
   const {
     data: { user },
     error: authError,
   } = await supabase.auth.getUser();
 
-  if (authError || !user) return null;
+  if (authError || !user) {
+    return { status: 'unauthenticated' };
+  }
 
-  const { data: profileRow, error: profileError } = await supabase
-    .from('profiles')
-    .select('id, email, full_name, phone, city, role, is_active, is_suspended')
-    .eq('id', user.id)
-    .maybeSingle();
+  const admin = createSupabaseAdminClient();
+  const lookupDb = admin ?? supabase;
 
-  if (profileError || !profileRow) return null;
+  const [profileResult, publisherResult] = await Promise.all([
+    lookupDb
+      .from('profiles')
+      .select('id, email, full_name, phone, city, role, is_active, is_suspended')
+      .eq('id', user.id)
+      .maybeSingle(),
+    requiredRole === 'OWNER'
+      ? lookupDb
+          .from('publisher_profiles')
+          .select('id, organization_name, publisher_type, website_url, city, phone, description, verified')
+          .eq('user_id', user.id)
+          .maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+  ]);
+
+  const profileRow = profileResult.data;
+  if (profileResult.error || !profileRow) {
+    return { status: 'unauthorized' };
+  }
 
   const normalizedRole = normalizePortalRole(profileRow.role);
   if (
-    !profileRow.is_active ||
     profileRow.is_suspended ||
+    profileRow.is_active === false ||
     normalizedRole !== requiredRole
   ) {
-    return null;
+    return { status: 'unauthorized' };
   }
 
   let publisherProfile: PortalSessionContext['publisherProfile'] = null;
   if (requiredRole === 'OWNER') {
-    const { data: pubRow } = await supabase
-      .from('publisher_profiles')
-      .select('id, organization_name, publisher_type, website_url, city, phone, description, verified')
-      .eq('user_id', user.id)
-      .maybeSingle();
-
-    if (pubRow) {
-      const pubTypeRaw = String(pubRow.publisher_type ?? 'BRAND').toUpperCase();
-      publisherProfile = {
-        id: String(pubRow.id),
-        organizationName: String(pubRow.organization_name ?? ''),
-        publisherType:
-          pubTypeRaw === 'AGENCY' || pubTypeRaw === 'COORDINATOR' ? pubTypeRaw : 'BRAND',
-        websiteUrl: String(pubRow.website_url ?? ''),
-        city: String(pubRow.city ?? ''),
-        phone: String(pubRow.phone ?? ''),
-        description: String(pubRow.description ?? ''),
-        verified: Boolean(pubRow.verified),
-      };
+    const pubRow = publisherResult.data;
+    if (!pubRow) {
+      return { status: 'no_publisher' };
     }
+    const pubTypeRaw = String(pubRow.publisher_type ?? 'BRAND').toUpperCase();
+    publisherProfile = {
+      id: String(pubRow.id),
+      organizationName: String(pubRow.organization_name ?? ''),
+      publisherType:
+        pubTypeRaw === 'AGENCY' || pubTypeRaw === 'COORDINATOR' ? pubTypeRaw : 'BRAND',
+      websiteUrl: String(pubRow.website_url ?? ''),
+      city: String(pubRow.city ?? ''),
+      phone: String(pubRow.phone ?? ''),
+      description: String(pubRow.description ?? ''),
+      verified: Boolean(pubRow.verified),
+    };
   }
 
   return {
-    supabase,
-    admin: createSupabaseAdminClient(),
-    user: { id: user.id, email: user.email ?? profileRow.email ?? '' },
-    profile: {
-      id: String(profileRow.id),
-      email: String(profileRow.email ?? user.email ?? ''),
-      fullName: String(profileRow.full_name ?? ''),
-      phone: String(profileRow.phone ?? ''),
-      city: String(profileRow.city ?? ''),
-      role: normalizedRole,
-      isActive: Boolean(profileRow.is_active),
+    status: 'ok',
+    context: {
+      supabase,
+      admin,
+      user: { id: user.id, email: user.email ?? profileRow.email ?? '' },
+      profile: {
+        id: String(profileRow.id),
+        email: String(profileRow.email ?? user.email ?? ''),
+        fullName: String(profileRow.full_name ?? ''),
+        phone: String(profileRow.phone ?? ''),
+        city: String(profileRow.city ?? ''),
+        role: normalizedRole,
+        isActive: Boolean(profileRow.is_active),
+      },
+      publisherProfile,
     },
-    publisherProfile,
   };
+});
+
+export async function getAuthenticatedPortalContext(
+  requiredRole: AuthRole
+): Promise<PortalSessionContext | null> {
+  const resolution = await resolvePortalAuthState(requiredRole);
+  return resolution.status === 'ok' ? resolution.context : null;
 }
 
 export async function requirePortalApiContext(
@@ -141,8 +182,9 @@ export async function requirePortalApiContext(
   | { ok: true; context: PortalSessionContext }
   | { ok: false; response: NextResponse }
 > {
-  const { isConfigured } = getSupabasePublicConfig();
-  if (!isConfigured) {
+  const resolution = await resolvePortalAuthState(requiredRole);
+
+  if (resolution.status === 'unconfigured') {
     return {
       ok: false,
       response: NextResponse.json(
@@ -152,22 +194,7 @@ export async function requirePortalApiContext(
     };
   }
 
-  const supabase = await createServerSupabaseClient();
-  if (!supabase) {
-    return {
-      ok: false,
-      response: NextResponse.json(
-        { ok: false, error: 'Authentication service unavailable.' },
-        { status: 503 }
-      ),
-    };
-  }
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
+  if (resolution.status === 'unauthenticated') {
     return {
       ok: false,
       response: NextResponse.json(
@@ -177,8 +204,7 @@ export async function requirePortalApiContext(
     };
   }
 
-  const context = await getAuthenticatedPortalContext(requiredRole);
-  if (!context) {
+  if (resolution.status === 'unauthorized') {
     return {
       ok: false,
       response: NextResponse.json(
@@ -188,7 +214,7 @@ export async function requirePortalApiContext(
     };
   }
 
-  if (requiredRole === 'OWNER' && !context.publisherProfile) {
+  if (resolution.status === 'no_publisher') {
     return {
       ok: false,
       response: NextResponse.json(
@@ -198,5 +224,5 @@ export async function requirePortalApiContext(
     };
   }
 
-  return { ok: true, context };
+  return { ok: true, context: resolution.context };
 }

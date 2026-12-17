@@ -1,6 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
-import { BrandMark } from '@promo/shared-ui';
+import { BrandMark, UxitechAttribution } from '@promo/shared-ui';
 import { ShieldCheck } from 'lucide-react';
 
 export function PublicFooter() {
@@ -51,8 +51,9 @@ export function PublicFooter() {
           </div>
         </div>
 
-        <div className="mt-8 border-t border-[#E1D2C5] pt-6 text-center text-[11px] font-medium text-[#75665D]">
-          © {new Date().getUTCFullYear()} CREATORS CAMPAIGN · Businesses Create. Creators Apply.
+        <div className="mt-8 border-t border-[#E1D2C5] pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left text-[11px] font-medium text-[#75665D]">
+          <span>© 2026 CREATORS CAMPAIGN · Businesses Create. Creators Apply.</span>
+          <UxitechAttribution tone="cream" />
         </div>
       </div>
     </footer>

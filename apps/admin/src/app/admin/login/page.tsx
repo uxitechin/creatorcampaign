@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useForm } from 'react-hook-form';
@@ -8,8 +8,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { adminLoginSchema } from '@promo/validations';
 import { createBrowserSupabaseClient, isSupabaseConfigured } from '@promo/supabase';
-import { DisconnectedNoticeModal } from '@promo/shared-ui';
-import { ShieldCheck, Lock, Mail, ArrowRight, Eye } from 'lucide-react';
+import { DisconnectedNoticeModal, UxitechAttribution } from '@promo/shared-ui';
+import { ShieldCheck, Lock, Mail, ArrowRight, Eye, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 type AdminLoginValues = z.infer<typeof adminLoginSchema>;
@@ -34,6 +34,7 @@ function AdminLoginInner() {
       : null
   );
   const [loading, setLoading] = useState(false);
+  const submitLockRef = useRef(false);
   const [forgotOpen, setForgotOpen] = useState(false);
   const [recoveryEmail, setRecoveryEmail] = useState('');
   const [recoverySending, setRecoverySending] = useState(false);
@@ -48,40 +49,40 @@ function AdminLoginInner() {
     defaultValues: { email: '', password: '' },
   });
 
+  const handleAdminFormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (submitLockRef.current || loading) return;
+    void handleSubmit(onSubmit)(e);
+  };
+
   const onSubmit = async (values: AdminLoginValues) => {
+    if (submitLockRef.current || loading) return;
+
     if (!supabaseConnected) {
       setNoticeOpen(true);
       toast.info('Admin authentication requires connected Supabase credentials.');
       return;
     }
 
-    const supabase = createBrowserSupabaseClient();
-    if (!supabase) {
-      setNoticeOpen(true);
-      return;
-    }
-
+    submitLockRef.current = true;
     setLoading(true);
     setServerError(null);
 
     try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email: values.email.trim(),
-        password: values.password,
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: values.email.trim(),
+          password: values.password,
+        }),
       });
 
-      if (error) {
-        setServerError('Invalid administrator credentials.');
-        toast.error('Invalid administrator credentials.');
-        return;
-      }
-
-      // Strict server-side ADMIN verification
-      const verifyRes = await fetch('/api/admin/me', { cache: 'no-store' });
-      if (!verifyRes.ok) {
-        await supabase.auth.signOut();
-        setServerError('Access denied: Administrator role required.');
-        toast.error('Access denied: Administrator role required.');
+      const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!response.ok || !payload.ok) {
+        const msg = payload.error || 'Invalid administrator credentials.';
+        setServerError(msg);
+        toast.error(msg);
         return;
       }
 
@@ -91,6 +92,7 @@ function AdminLoginInner() {
     } catch {
       setServerError('Network error while authenticating.');
     } finally {
+      submitLockRef.current = false;
       setLoading(false);
     }
   };
@@ -168,7 +170,7 @@ function AdminLoginInner() {
             </button>
           </form>
         ) : (
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+          <form onSubmit={handleAdminFormSubmit} className="space-y-4" noValidate>
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">Administrator Email</label>
               <div className="relative">
@@ -211,7 +213,15 @@ function AdminLoginInner() {
               disabled={loading}
               className="neu-btn-primary flex w-full items-center justify-center gap-2 py-3 text-xs disabled:opacity-60"
             >
-              {loading ? 'Verifying Session...' : 'Authenticate Admin Session'} <ArrowRight className="h-4 w-4" />
+              {loading ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" /> Verifying Session...
+                </>
+              ) : (
+                <>
+                  Authenticate Admin Session <ArrowRight className="h-4 w-4" />
+                </>
+              )}
             </button>
           </form>
         )}
@@ -226,6 +236,10 @@ function AdminLoginInner() {
             </Link>
           </div>
         ) : null}
+
+        <div className="border-t border-slate-300/60 pt-4 text-center">
+          <UxitechAttribution tone="slate" className="w-full" />
+        </div>
       </div>
 
       <DisconnectedNoticeModal

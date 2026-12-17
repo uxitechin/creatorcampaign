@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createBrowserSupabaseClient } from '@promo/supabase';
-import { BrandMark } from '@promo/shared-ui';
+import { BrandMark, UxitechAttribution } from '@promo/shared-ui';
 import { Lock, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -125,10 +125,13 @@ export default function OwnerResetPasswordPage() {
           </form>
         )}
 
-        <div className="text-center text-xs text-[#665951]">
-          <Link href="/owner/login" className="font-bold text-[#D94524] hover:underline">
-            Back to Owner Sign In
-          </Link>
+        <div className="space-y-2.5 text-center text-xs text-[#665951]">
+          <div>
+            <Link href="/owner/login" className="font-bold text-[#D94524] hover:underline">
+              Back to Owner Sign In
+            </Link>
+          </div>
+          <UxitechAttribution tone="cream" className="w-full" />
         </div>
       </div>
     </div>

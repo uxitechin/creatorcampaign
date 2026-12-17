@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createBrowserSupabaseClient } from '@promo/supabase';
-import { BrandMark } from '@promo/shared-ui';
+import { BrandMark, UxitechAttribution } from '@promo/shared-ui';
 import {
   LayoutDashboard,
   PlusCircle,
@@ -298,7 +298,13 @@ export function OwnerShell({
         </div>
       </aside>
 
-      <main className="flex-1 min-w-0">{children}</main>
+      <main className="flex-1 min-w-0 flex flex-col justify-between">
+        <div>{children}</div>
+        <footer className="mt-8 border-t border-[#E7D9CD] pt-5 pb-2 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] font-medium text-[#75665D]">
+          <span>© 2026 CREATORS CAMPAIGN · Owner Workspace</span>
+          <UxitechAttribution tone="cream" />
+        </footer>
+      </main>
     </div>
   );
 }

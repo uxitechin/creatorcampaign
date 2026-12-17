@@ -9,6 +9,7 @@
     "./server": "./src/server.ts",
     "./admin": "./src/admin.ts",
     "./proxy": "./src/proxy-guard.ts",
-    "./security": "./src/security.ts"
+    "./security": "./src/security.ts",
+    "./smtp": "./src/smtp.ts"
   }
 }

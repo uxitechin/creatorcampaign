@@ -1,12 +1,12 @@
 import React from 'react';
-import { fetchAdminWorkspaceData } from '@/lib/admin-queries';
+import { fetchAdminReportsPageData } from '@/lib/admin-queries';
 import { formatCurrency } from '@promo/shared-ui';
 import { BarChart3, TrendingUp } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
 
 export default async function AdminReportsPage() {
-  const { campaigns, applications, categories, connected } = await fetchAdminWorkspaceData();
+  const { campaigns, applications, categories, connected } = await fetchAdminReportsPageData();
   const accepted = applications.filter((a) => a.status === 'ACCEPTED');
   const committedVolume = accepted.reduce((sum, a) => sum + (a.expectedCharges ?? a.campaignBudget), 0);
   const acceptanceRate =

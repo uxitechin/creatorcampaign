@@ -1,16 +1,23 @@
 import React from 'react';
 import Link from 'next/link';
-import { fetchAdminWorkspaceData } from '@/lib/admin-queries';
+import { fetchAdminDashboardData } from '@/lib/admin-queries';
 import { formatCurrency, formatShortDate } from '@promo/shared-ui';
 import { Building2, Megaphone, CheckSquare, FileText, ArrowRight } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
 
 export default async function AdminDashboardPage() {
-  const { owners, campaigns, applications } = await fetchAdminWorkspaceData();
-  const activeOwners = owners.filter((o) => o.isActive).length;
-  const pendingCampaigns = campaigns.filter((c) => c.status === 'PENDING_APPROVAL');
-  const publishedCampaigns = campaigns.filter((c) => c.status === 'PUBLISHED').length;
+  const {
+    totalOwners,
+    activeOwners,
+    totalCampaigns,
+    publishedCampaigns,
+    pendingApprovalsCount,
+    totalApplications,
+    acceptedApplications,
+    pendingCampaigns,
+    recentApplications,
+  } = await fetchAdminDashboardData();
 
   return (
     <div className="space-y-6">
@@ -28,7 +35,7 @@ export default async function AdminDashboardPage() {
         </div>
 
         <Link href="/approvals" className="neu-btn-primary inline-flex items-center gap-2 px-5 py-3 text-xs w-fit">
-          Review Approvals ({pendingCampaigns.length}) <ArrowRight className="h-4 w-4" />
+          Review Approvals ({pendingApprovalsCount}) <ArrowRight className="h-4 w-4" />
         </Link>
       </div>
 
@@ -39,7 +46,7 @@ export default async function AdminDashboardPage() {
             <span>Business Owners</span>
             <Building2 className="h-4 w-4 text-indigo-700" />
           </div>
-          <div className="text-3xl font-extrabold text-slate-900">{owners.length}</div>
+          <div className="text-3xl font-extrabold text-slate-900">{totalOwners}</div>
           <div className="text-[11px] font-semibold text-emerald-700">{activeOwners} active accounts</div>
         </Link>
 
@@ -48,7 +55,7 @@ export default async function AdminDashboardPage() {
             <span>Total Campaigns</span>
             <Megaphone className="h-4 w-4 text-indigo-700" />
           </div>
-          <div className="text-3xl font-extrabold text-slate-900">{campaigns.length}</div>
+          <div className="text-3xl font-extrabold text-slate-900">{totalCampaigns}</div>
           <div className="text-[11px] font-semibold text-indigo-700">{publishedCampaigns} live published</div>
         </Link>
 
@@ -57,7 +64,7 @@ export default async function AdminDashboardPage() {
             <span>Pending Approvals</span>
             <CheckSquare className="h-4 w-4 text-amber-700" />
           </div>
-          <div className="text-3xl font-extrabold text-amber-700">{pendingCampaigns.length}</div>
+          <div className="text-3xl font-extrabold text-amber-700">{pendingApprovalsCount}</div>
           <div className="text-[11px] font-semibold text-slate-600">Awaiting moderation</div>
         </Link>
 
@@ -66,9 +73,9 @@ export default async function AdminDashboardPage() {
             <span>Applications</span>
             <FileText className="h-4 w-4 text-emerald-700" />
           </div>
-          <div className="text-3xl font-extrabold text-slate-900">{applications.length}</div>
+          <div className="text-3xl font-extrabold text-slate-900">{totalApplications}</div>
           <div className="text-[11px] font-semibold text-emerald-700">
-            {applications.filter((a) => a.status === 'ACCEPTED').length} accepted deals
+            {acceptedApplications} accepted deals
           </div>
         </Link>
       </div>
@@ -110,13 +117,13 @@ export default async function AdminDashboardPage() {
               View All →
             </Link>
           </div>
-          {applications.length === 0 ? (
+          {recentApplications.length === 0 ? (
             <div className="neu-inset p-6 text-center text-xs text-slate-600">
               No creator applications submitted yet.
             </div>
           ) : (
             <div className="space-y-3">
-              {applications.slice(0, 5).map((app) => (
+              {recentApplications.map((app) => (
                 <div key={app.id} className="neu-card p-4 flex items-center justify-between gap-3 text-xs">
                   <div>
                     <div className="font-extrabold text-slate-900">{app.fullName}</div>

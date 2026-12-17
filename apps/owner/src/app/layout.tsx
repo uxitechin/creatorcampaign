@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { Toaster } from 'sonner';
 import { isSupabaseConfigured } from '@promo/supabase';
-import { fetchOwnerWorkspaceData } from '@/lib/owner-queries';
+import { fetchOwnerShellSummary } from '@/lib/owner-queries';
 import { OwnerShell, type OwnerShellIdentity } from '@/components/OwnerShell';
 import './globals.css';
 
@@ -19,16 +19,16 @@ export default async function RootLayout({
   children: React.ReactNode;
 }>) {
   const supabaseConnected = isSupabaseConfigured();
-  const workspace = await fetchOwnerWorkspaceData();
+  const shell = await fetchOwnerShellSummary();
 
-  const ownerIdentity: OwnerShellIdentity | null = workspace.owner
+  const ownerIdentity: OwnerShellIdentity | null = shell
     ? {
-        ownerId: workspace.owner.id,
-        userId: workspace.owner.userId,
-        businessName: workspace.owner.businessName,
-        fullName: workspace.owner.fullName,
-        city: workspace.owner.city,
-        unreadNotifications: workspace.notifications.filter((n) => !n.isRead).length,
+        ownerId: shell.ownerId,
+        userId: shell.userId,
+        businessName: shell.businessName,
+        fullName: shell.fullName,
+        city: shell.city,
+        unreadNotifications: shell.unreadNotifications,
       }
     : null;
 

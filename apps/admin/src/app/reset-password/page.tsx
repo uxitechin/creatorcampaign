@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createBrowserSupabaseClient } from '@promo/supabase';
+import { UxitechAttribution } from '@promo/shared-ui';
 import { ShieldCheck, Lock, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -116,10 +117,13 @@ export default function AdminResetPasswordPage() {
           </form>
         )}
 
-        <div className="text-center text-xs text-slate-600">
-          <Link href="/admin/login" className="font-bold text-indigo-700 hover:underline">
-            Back to Admin Sign In
-          </Link>
+        <div className="space-y-2.5 text-center text-xs text-slate-600">
+          <div>
+            <Link href="/admin/login" className="font-bold text-indigo-700 hover:underline">
+              Back to Admin Sign In
+            </Link>
+          </div>
+          <UxitechAttribution tone="slate" className="w-full" />
         </div>
       </div>
     </div>

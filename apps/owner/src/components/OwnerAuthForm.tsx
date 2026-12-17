@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useForm } from 'react-hook-form';
@@ -8,8 +8,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { ownerLoginSchema, ownerRegisterSchema } from '@promo/validations';
 import { createBrowserSupabaseClient, isSupabaseConfigured } from '@promo/supabase';
-import { BrandMark, DisconnectedNoticeModal } from '@promo/shared-ui';
-import { Lock, Mail, User, Building2, Phone, MapPin, ArrowRight, Eye } from 'lucide-react';
+import { BrandMark, DisconnectedNoticeModal, UxitechAttribution } from '@promo/shared-ui';
+import { Lock, Mail, User, Building2, Phone, MapPin, ArrowRight, Eye, Loader2, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 type LoginValues = z.infer<typeof ownerLoginSchema>;
@@ -38,6 +38,8 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
   const [recoveryEmail, setRecoveryEmail] = useState('');
   const [recoverySending, setRecoverySending] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const submitLockRef = useRef(false);
   const supabaseConnected = isSupabaseConfigured();
 
   const loginForm = useForm<LoginValues>({
@@ -67,36 +69,42 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
     return false;
   };
 
+  const handleLoginFormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (submitLockRef.current || loading) return;
+    void loginForm.handleSubmit(onLoginSubmit)(e);
+  };
+
+  const handleRegisterFormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (submitLockRef.current || loading) return;
+    void registerForm.handleSubmit(onRegisterSubmit)(e);
+  };
+
   const onLoginSubmit = async (values: LoginValues) => {
+    if (submitLockRef.current || loading) return;
     if (handleDisconnectedAttempt('Owner Login')) return;
 
-    const supabase = createBrowserSupabaseClient();
-    if (!supabase) {
-      setNoticeOpen(true);
-      return;
-    }
-
+    submitLockRef.current = true;
     setLoading(true);
     setServerError(null);
+    setSuccessMessage(null);
 
     try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email: values.email.trim(),
-        password: values.password,
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: values.email.trim(),
+          password: values.password,
+        }),
       });
 
-      if (error) {
-        setServerError('Invalid email or password.');
-        toast.error('Invalid email or password.');
-        return;
-      }
-
-      // Server-side OWNER role verification
-      const verifyRes = await fetch('/api/profile', { cache: 'no-store' });
-      if (!verifyRes.ok) {
-        await supabase.auth.signOut();
-        setServerError('Account is deactivated or lacks Business Owner authorization.');
-        toast.error('Account is not authorized for the Business Owner portal.');
+      const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!response.ok || !payload.ok) {
+        const msg = payload.error || 'Invalid email or password.';
+        setServerError(msg);
+        toast.error(msg);
         return;
       }
 
@@ -106,66 +114,69 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
     } catch {
       setServerError('Network error while signing in. Please try again.');
     } finally {
+      submitLockRef.current = false;
       setLoading(false);
     }
   };
 
   const onRegisterSubmit = async (values: RegisterValues) => {
+    if (submitLockRef.current || loading) return;
     if (handleDisconnectedAttempt('Business Owner Registration')) return;
 
-    const supabase = createBrowserSupabaseClient();
-    if (!supabase) {
-      setNoticeOpen(true);
-      return;
-    }
-
+    submitLockRef.current = true;
     setLoading(true);
     setServerError(null);
+    setSuccessMessage(null);
 
     try {
-      const { data: settingsRow } = await supabase
-        .from('platform_settings')
-        .select('allow_owner_registration')
-        .eq('id', 'global_settings')
-        .maybeSingle();
-
-      if (settingsRow && settingsRow.allow_owner_registration === false) {
-        setServerError('Self-registration is currently disabled. Contact an administrator to be invited.');
-        toast.error('Owner registration is currently invite-only.');
-        return;
-      }
-
-      const { data, error } = await supabase.auth.signUp({
-        email: values.email.trim(),
-        password: values.password,
-        options: {
-          emailRedirectTo: `${window.location.origin}/auth/callback?next=/dashboard`,
-          data: {
-            full_name: values.fullName.trim(),
-            business_name: values.businessName.trim(),
-            business_type: values.businessType,
-            phone: values.phone.trim(),
-            city: values.city.trim(),
-          },
-        },
+      const response = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: values.fullName.trim(),
+          businessName: values.businessName.trim(),
+          businessType: values.businessType,
+          email: values.email.trim(),
+          phone: values.phone.trim(),
+          city: values.city.trim(),
+          password: values.password,
+        }),
       });
 
-      if (error) {
-        setServerError(error.message);
-        toast.error(error.message);
+      const payload = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        code?: string;
+        error?: string;
+        message?: string;
+        requiresEmailConfirmation?: boolean;
+      };
+
+      if (!response.ok || !payload.ok) {
+        const msg =
+          response.status === 429 || payload.code === 'RATE_LIMITED'
+            ? 'Registration emails are temporarily limited. Please try again later.'
+            : payload.error || 'Could not complete registration.';
+        setServerError(msg);
+        toast.error(msg);
         return;
       }
 
-      if (data.session) {
-        toast.success('Business Owner account created! Loading your dashboard...');
+      if (payload.requiresEmailConfirmation === false) {
+        toast.success(payload.message || 'Business Owner account created! Loading your dashboard...');
         router.push('/dashboard');
         router.refresh();
       } else {
-        toast.success('Verification email sent! Please confirm your email to sign in.');
+        const confirmationText =
+          payload.message ||
+          'Verification email sent! Please confirm your email address to sign in.';
+        setSuccessMessage(confirmationText);
+        toast.success('Verification email sent! Check your inbox.');
+        registerForm.reset();
       }
     } catch {
-      setServerError('Could not complete registration.');
+      setServerError('Network error while creating your account. Please try again.');
     } finally {
+      submitLockRef.current = false;
       setLoading(false);
     }
   };
@@ -220,6 +231,13 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
           </div>
         ) : null}
 
+        {successMessage ? (
+          <div role="status" className="mt-5 flex items-start gap-2.5 rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs font-bold text-emerald-800">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700 mt-0.5" />
+            <span>{successMessage}</span>
+          </div>
+        ) : null}
+
         {mode === 'login' ? (
           forgotOpen ? (
             <form onSubmit={handleSendRecovery} className="mt-7 space-y-4">
@@ -251,7 +269,7 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
               </button>
             </form>
           ) : (
-            <form onSubmit={loginForm.handleSubmit(onLoginSubmit)} className="mt-7 space-y-4" noValidate>
+            <form onSubmit={handleLoginFormSubmit} className="mt-7 space-y-4" noValidate>
               <div>
                 <label htmlFor="owner-email" className="block text-xs font-bold text-[#433A34] mb-1.5">
                   Work Email
@@ -304,12 +322,20 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
                 disabled={loading}
                 className="clay-btn-primary mt-2 flex w-full items-center justify-center gap-2 py-3 text-xs font-bold disabled:opacity-60"
               >
-                {loading ? 'Signing In...' : 'Sign In to Owner Portal'} <ArrowRight className="h-4 w-4" />
+                {loading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" /> Signing In...
+                  </>
+                ) : (
+                  <>
+                    Sign In to Owner Portal <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
               </button>
             </form>
           )
         ) : (
-          <form onSubmit={registerForm.handleSubmit(onRegisterSubmit)} className="mt-7 space-y-3.5" noValidate>
+          <form onSubmit={handleRegisterFormSubmit} className="mt-7 space-y-3.5" noValidate>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-[#433A34] mb-1">Full Name</label>
@@ -405,7 +431,7 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
               <input
                 type="password"
                 {...registerForm.register('password')}
-                placeholder="Min 8 characters"
+                placeholder="Min 8 chars, include a letter & number"
                 className="clay-input w-full px-3 py-2 text-xs font-semibold"
               />
               {registerForm.formState.errors.password ? (
@@ -418,7 +444,15 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
               disabled={loading}
               className="clay-btn-primary mt-2 flex w-full items-center justify-center gap-2 py-3 text-xs font-bold disabled:opacity-60"
             >
-              {loading ? 'Creating Account...' : 'Register Business Account'} <ArrowRight className="h-4 w-4" />
+              {loading ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" /> Creating Account...
+                </>
+              ) : (
+                <>
+                  Register Business Account <ArrowRight className="h-4 w-4" />
+                </>
+              )}
             </button>
           </form>
         )}
@@ -450,6 +484,9 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
               </Link>
             </>
           )}
+          <div className="mt-3 pt-3 border-t border-[#E7D9CD]/70">
+            <UxitechAttribution tone="cream" className="w-full" />
+          </div>
         </div>
       </div>
 
