@@ -1,0 +1,169 @@
+import { NextResponse, type NextRequest } from 'next/server';
+import { ownerResendOtpSchema } from '@promo/validations';
+import { isSupabaseConfigured } from '@promo/supabase';
+import { createServerSupabaseClient } from '@promo/supabase/server';
+import { createSupabaseAdminClient } from '@promo/supabase/admin';
+import { checkRateLimit, getClientIp, verifySameOriginRequest } from '@promo/supabase/security';
+import { getSmtpConfigurationStatus, sendEmailViaResend } from '@promo/supabase/smtp';
+import { buildOwnerOtpVerificationEmail } from '@promo/supabase/email-templates';
+
+export async function POST(request: NextRequest) {
+  if (!verifySameOriginRequest(request)) {
+    return NextResponse.json({ ok: false, error: 'Cross-origin request rejected.' }, { status: 403 });
+  }
+
+  if (!isSupabaseConfigured()) {
+    return NextResponse.json(
+      { ok: false, error: 'OTP resend is unavailable while Supabase backend is disconnected.' },
+      { status: 503 }
+    );
+  }
+
+  const ip = getClientIp(request);
+  const ipLimit = checkRateLimit(`owner-resend:ip:${ip}`, 10, 10 * 60_000);
+  if (!ipLimit.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: 'RATE_LIMITED',
+        error: 'Registration emails are temporarily limited. Please try again later.',
+      },
+      { status: 429, headers: { 'Retry-After': String(ipLimit.retryAfterSeconds) } }
+    );
+  }
+
+  const body = await request.json().catch(() => null);
+  const parsed = ownerResendOtpSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { ok: false, error: parsed.error.issues[0]?.message || 'Enter a valid email address.' },
+      { status: 400 }
+    );
+  }
+
+  const email = parsed.data.email;
+
+  const cooldown = checkRateLimit(`owner-resend:cooldown:${email}`, 1, 30_000);
+  if (!cooldown.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: 'COOLDOWN_ACTIVE',
+        retryAfterSeconds: cooldown.retryAfterSeconds,
+        error: `Please wait ${cooldown.retryAfterSeconds} seconds before requesting another OTP.`,
+      },
+      { status: 429, headers: { 'Retry-After': String(cooldown.retryAfterSeconds) } }
+    );
+  }
+
+  const admin = createSupabaseAdminClient();
+  const smtpStatus = getSmtpConfigurationStatus();
+
+  if (admin) {
+    const { data: profileRow } = await admin
+      .from('profiles')
+      .select('id, is_active')
+      .eq('email', email)
+      .maybeSingle();
+
+    if (!profileRow) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'NOT_FOUND',
+          error: 'No pending registration found for this email. Please complete the registration form.',
+        },
+        { status: 404 }
+      );
+    }
+
+    const { data: authLookup } = await admin.auth.admin.getUserById(profileRow.id);
+    if (Boolean(authLookup?.user?.email_confirmed_at) || profileRow.is_active === true) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'ACCOUNT_EXISTS',
+          error: 'This email is already verified. Please sign in or reset your password.',
+        },
+        { status: 409 }
+      );
+    }
+
+    if (smtpStatus.resendConfigured) {
+      const linkResult = await admin.auth.admin.generateLink({
+        type: 'magiclink',
+        email,
+      });
+
+      const emailOtp = linkResult.data?.properties?.email_otp;
+      if (linkResult.error || !emailOtp) {
+        return NextResponse.json(
+          { ok: false, error: 'Could not generate a new verification code. Please try again.' },
+          { status: 500 }
+        );
+      }
+
+      const emailPayload = buildOwnerOtpVerificationEmail(emailOtp);
+      const delivery = await sendEmailViaResend({
+        to: email,
+        subject: emailPayload.subject,
+        html: emailPayload.html,
+        text: emailPayload.text,
+      });
+
+      if (!delivery.ok) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: 'EMAIL_DELIVERY_FAILED',
+            error: 'Failed to resend verification email via Resend. Please try again later.',
+          },
+          { status: delivery.status === 403 ? 403 : 502 }
+        );
+      }
+
+      return NextResponse.json({
+        ok: true,
+        otpLength: emailOtp.length,
+        cooldownSeconds: 30,
+        message: 'A new verification code has been sent to your email.',
+      });
+    }
+  }
+
+  const supabase = await createServerSupabaseClient();
+  if (!supabase) {
+    return NextResponse.json({ ok: false, error: 'Authentication client unavailable.' }, { status: 503 });
+  }
+
+  const { error } = await supabase.auth.resend({
+    type: 'signup',
+    email,
+  });
+
+  if (error) {
+    const rawDetail = `${error.code ?? ''} ${error.message ?? ''}`.toLowerCase();
+    if (error.status === 429 || rawDetail.includes('rate limit') || rawDetail.includes('too many')) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'RATE_LIMITED',
+          error: 'Registration emails are temporarily limited. Please try again later.',
+        },
+        { status: 429 }
+      );
+    }
+
+    return NextResponse.json(
+      { ok: false, error: 'Could not resend verification code right now.' },
+      { status: 400 }
+    );
+  }
+
+  return NextResponse.json({
+    ok: true,
+    otpLength: 6,
+    cooldownSeconds: 30,
+    message: 'A new verification code has been sent to your email.',
+  });
+}

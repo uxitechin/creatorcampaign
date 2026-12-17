@@ -4,17 +4,16 @@ import { isSupabaseConfigured } from '@promo/supabase';
 import { createServerSupabaseClient } from '@promo/supabase/server';
 import { createSupabaseAdminClient } from '@promo/supabase/admin';
 import { checkRateLimit, getClientIp, verifySameOriginRequest } from '@promo/supabase/security';
-import { getSmtpConfigurationStatus } from '@promo/supabase/smtp';
+import { getSmtpConfigurationStatus, sendEmailViaResend } from '@promo/supabase/smtp';
+import { buildOwnerOtpVerificationEmail } from '@promo/supabase/email-templates';
 
 const RATE_LIMIT_MESSAGE = 'Registration emails are temporarily limited. Please try again later.';
 
-function resolveRequestOrigin(request: NextRequest): string {
-  const forwardedHost = request.headers.get('x-forwarded-host');
-  const forwardedProto = request.headers.get('x-forwarded-proto') || 'https';
-  if (forwardedHost) {
-    return `${forwardedProto}://${forwardedHost}`;
-  }
-  return request.nextUrl.origin;
+function maskEmailAddress(email: string): string {
+  const [local, domain] = email.split('@');
+  if (!local || !domain) return 'your email address';
+  if (local.length <= 2) return `${local[0]}***@${domain}`;
+  return `${local.slice(0, 2)}***${local.slice(-1)}@${domain}`;
 }
 
 export async function POST(request: NextRequest) {
@@ -30,7 +29,7 @@ export async function POST(request: NextRequest) {
   }
 
   const ip = getClientIp(request);
-  const ipLimit = checkRateLimit(`owner-register:ip:${ip}`, 6, 10 * 60_000);
+  const ipLimit = checkRateLimit(`owner-register:ip:${ip}`, 8, 10 * 60_000);
   if (!ipLimit.allowed) {
     return NextResponse.json(
       { ok: false, code: 'RATE_LIMITED', error: RATE_LIMIT_MESSAGE },
@@ -56,9 +55,10 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const email = parsed.data.email.trim().toLowerCase();
+  // confirmPassword is verified above and discarded immediately; never store or forward it
+  const { fullName, businessName, businessType, city, email, phone, password } = parsed.data;
 
-  const emailLimit = checkRateLimit(`owner-register:email:${email}`, 2, 15 * 60_000);
+  const emailLimit = checkRateLimit(`owner-register:email:${email}`, 3, 15 * 60_000);
   if (!emailLimit.allowed) {
     return NextResponse.json(
       { ok: false, code: 'RATE_LIMITED', error: RATE_LIMIT_MESSAGE },
@@ -75,7 +75,6 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Parallelize global settings check & existing profile check before invoking Auth email delivery
   const [settingsResult, existingProfileResult] = await Promise.all([
     (admin ?? supabase)
       .from('platform_settings')
@@ -83,7 +82,7 @@ export async function POST(request: NextRequest) {
       .eq('id', 'global_settings')
       .maybeSingle(),
     admin
-      ? admin.from('profiles').select('id').eq('email', email).maybeSingle()
+      ? admin.from('profiles').select('id, is_active').eq('email', email).maybeSingle()
       : Promise.resolve({ data: null, error: null }),
   ]);
 
@@ -98,30 +97,124 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  if (existingProfileResult.data) {
+  const userMetadata = {
+    full_name: fullName,
+    business_name: businessName,
+    business_type: businessType,
+    city,
+    phone,
+  };
+
+  let existingUnconfirmedUserId: string | null = null;
+  if (existingProfileResult.data && admin) {
+    const { data: authLookup } = await admin.auth.admin.getUserById(existingProfileResult.data.id);
+    const isConfirmed =
+      Boolean(authLookup?.user?.email_confirmed_at) || existingProfileResult.data.is_active === true;
+
+    if (isConfirmed) {
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'ACCOUNT_EXISTS',
+          error: 'An account with this work email already exists. Please sign in or reset your password.',
+        },
+        { status: 409 }
+      );
+    }
+
+    if (authLookup?.user) {
+      existingUnconfirmedUserId = authLookup.user.id;
+      await admin.auth.admin.updateUserById(existingUnconfirmedUserId, {
+        password,
+        user_metadata: userMetadata,
+      });
+    }
+  }
+
+  const smtpStatus = getSmtpConfigurationStatus();
+
+  if (admin && smtpStatus.resendConfigured) {
+    const linkResult = existingUnconfirmedUserId
+      ? await admin.auth.admin.generateLink({
+          type: 'magiclink',
+          email,
+        })
+      : await admin.auth.admin.generateLink({
+          type: 'signup',
+          email,
+          password,
+          options: {
+            data: userMetadata,
+          },
+        });
+
+    if (linkResult.error || !linkResult.data?.properties?.email_otp) {
+      const msg = linkResult.error?.message?.toLowerCase() ?? '';
+      if (msg.includes('already registered') || msg.includes('already exists')) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: 'ACCOUNT_EXISTS',
+            error: 'An account with this work email already exists. Please sign in or reset your password.',
+          },
+          { status: 409 }
+        );
+      }
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'SIGNUP_FAILED',
+          error: 'Could not generate verification code. Please check your details and try again.',
+        },
+        { status: 400 }
+      );
+    }
+
+    const emailOtp = linkResult.data.properties.email_otp;
+    const emailPayload = buildOwnerOtpVerificationEmail(emailOtp);
+    const delivery = await sendEmailViaResend({
+      to: email,
+      subject: emailPayload.subject,
+      html: emailPayload.html,
+      text: emailPayload.text,
+    });
+
+    if (!delivery.ok) {
+      const isSandboxRestriction =
+        (delivery.status === 403 || delivery.status === 422) &&
+        /own email address|verify a domain/i.test(delivery.error ?? '');
+      return NextResponse.json(
+        {
+          ok: false,
+          code: isSandboxRestriction ? 'RESEND_SANDBOX_RESTRICTED' : 'EMAIL_DELIVERY_FAILED',
+          error: isSandboxRestriction
+            ? 'Email delivery is currently in Resend sandbox mode (onboarding@resend.dev). Verify a custom sending domain in Resend to deliver OTP emails to external addresses.'
+            : 'Failed to send verification code via Resend. Please try again shortly.',
+        },
+        { status: isSandboxRestriction ? 403 : 502 }
+      );
+    }
+
     return NextResponse.json(
       {
-        ok: false,
-        code: 'ACCOUNT_EXISTS',
-        error: 'An account with this work email already exists. Please sign in or reset your password.',
+        ok: true,
+        verificationMode: 'otp',
+        otpLength: emailOtp.length,
+        maskedEmail: maskEmailAddress(email),
+        deliveryProvider: 'resend',
+        cooldownSeconds: 30,
+        message: "We've sent a verification code to your email address.",
       },
-      { status: 409 }
+      { status: 201 }
     );
   }
 
-  const origin = resolveRequestOrigin(request);
+  // Standard Supabase Auth SMTP fallback (requires Custom SMTP & {{ .Token }} template in Supabase Dashboard)
   const { data, error } = await supabase.auth.signUp({
     email,
-    password: parsed.data.password,
+    password,
     options: {
-      emailRedirectTo: `${origin}/auth/callback?next=/dashboard`,
-      data: {
-        full_name: parsed.data.fullName.trim(),
-        business_name: parsed.data.businessName.trim(),
-        business_type: parsed.data.businessType,
-        phone: parsed.data.phone.trim(),
-        city: parsed.data.city.trim(),
-      },
+      data: userMetadata,
     },
   });
 
@@ -160,7 +253,6 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Supabase returns empty identities when an unconfirmed Auth user with that email already exists
   if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
     return NextResponse.json(
       {
@@ -172,16 +264,15 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const smtpStatus = getSmtpConfigurationStatus();
-
   return NextResponse.json(
     {
       ok: true,
-      requiresEmailConfirmation: !data.session,
-      smtpConfigured: smtpStatus.configured,
-      message: data.session
-        ? 'Business Owner account created! Opening your dashboard...'
-        : 'Verification email sent! Please confirm your email address to activate your Owner account.',
+      verificationMode: 'otp',
+      otpLength: 6,
+      maskedEmail: maskEmailAddress(email),
+      deliveryProvider: smtpStatus.provider,
+      cooldownSeconds: 30,
+      message: "We've sent a 6-digit verification code to your email address.",
     },
     { status: 201 }
   );

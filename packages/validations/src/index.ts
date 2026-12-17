@@ -82,22 +82,59 @@ export const ownerLoginSchema = z.object({
   password: z.string().min(6, 'Password must be at least 6 characters'),
 });
 
-export const ownerRegisterSchema = z.object({
-  fullName: z.string().trim().min(2, 'Full name is required'),
-  businessName: z.string().trim().min(2, 'Business name is required'),
-  businessType: z.enum(['BRAND', 'AGENCY', 'COORDINATOR']),
-  email: z.string().trim().email('Enter a valid work email'),
-  phone: z
+export const ownerRegisterSchema = z
+  .object({
+    fullName: z
+      .string()
+      .trim()
+      .min(2, 'Full name is required')
+      .max(80, 'Full name is too long')
+      .regex(/^[A-Za-z][A-Za-z\s.'-]{1,79}$/, 'Enter a valid full name using letters and spaces'),
+    businessName: z.string().trim().min(2, 'Business name is required').max(120, 'Business name is too long'),
+    businessType: z.enum(['BRAND', 'AGENCY', 'COORDINATOR']),
+    city: z.string().trim().min(2, 'City is required').max(80, 'City name is too long'),
+    email: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .email('Enter a valid work email'),
+    phone: z
+      .string()
+      .trim()
+      .refine(
+        (val) => {
+          const compact = val.replace(/[\s()-]/g, '');
+          return /^(?:\+91)?[6-9]\d{9}$/.test(compact) || /^\+[1-9]\d{7,14}$/.test(compact);
+        },
+        { message: 'Enter a valid 10-digit Indian mobile number (e.g. +91 98490 11223)' }
+      ),
+    password: z
+      .string()
+      .min(8, 'Password must be at least 8 characters')
+      .regex(/[A-Za-z]/, 'Password must include at least one letter')
+      .regex(/[0-9]/, 'Password must include at least one number'),
+    confirmPassword: z.string().min(1, 'Please confirm your password'),
+  })
+  .superRefine((data, ctx) => {
+    if (data.password !== data.confirmPassword) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['confirmPassword'],
+        message: 'Passwords do not match',
+      });
+    }
+  });
+
+export const ownerVerifyOtpSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Enter a valid work email'),
+  otp: z
     .string()
     .trim()
-    .min(8, 'Enter a valid phone number')
-    .max(20, 'Phone number is too long'),
-  city: z.string().trim().min(2, 'City is required'),
-  password: z
-    .string()
-    .min(8, 'Password must be at least 8 characters')
-    .regex(/[A-Za-z]/, 'Password must include at least one letter')
-    .regex(/[0-9]/, 'Password must include at least one number'),
+    .regex(/^\d{6,8}$/, 'Enter the full numeric verification code'),
+});
+
+export const ownerResendOtpSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Enter a valid work email'),
 });
 
 export const adminLoginSchema = z.object({

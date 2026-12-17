@@ -11,6 +11,7 @@ import { createBrowserSupabaseClient, isSupabaseConfigured } from '@promo/supaba
 import { BrandMark, DisconnectedNoticeModal, UxitechAttribution } from '@promo/shared-ui';
 import { Lock, Mail, User, Building2, Phone, MapPin, ArrowRight, Eye, Loader2, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { OwnerOtpVerifyPanel } from './OwnerOtpVerifyPanel';
 
 type LoginValues = z.infer<typeof ownerLoginSchema>;
 type RegisterValues = z.infer<typeof ownerRegisterSchema>;
@@ -39,6 +40,13 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
   const [recoverySending, setRecoverySending] = useState(false);
   const [loading, setLoading] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [regStep, setRegStep] = useState<'form' | 'otp' | 'complete'>('form');
+  const [otpPending, setOtpPending] = useState<{
+    email: string;
+    maskedEmail: string;
+    otpLength: number;
+    cooldownSeconds: number;
+  } | null>(null);
   const submitLockRef = useRef(false);
   const supabaseConnected = isSupabaseConfigured();
 
@@ -57,6 +65,7 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
       phone: '',
       city: '',
       password: '',
+      confirmPassword: '',
     },
   });
 
@@ -129,6 +138,7 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
     setSuccessMessage(null);
 
     try {
+      const normalizedEmail = values.email.trim().toLowerCase();
       const response = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -136,10 +146,11 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
           fullName: values.fullName.trim(),
           businessName: values.businessName.trim(),
           businessType: values.businessType,
-          email: values.email.trim(),
+          email: normalizedEmail,
           phone: values.phone.trim(),
           city: values.city.trim(),
           password: values.password,
+          confirmPassword: values.confirmPassword,
         }),
       });
 
@@ -148,7 +159,9 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
         code?: string;
         error?: string;
         message?: string;
-        requiresEmailConfirmation?: boolean;
+        otpLength?: number;
+        maskedEmail?: string;
+        cooldownSeconds?: number;
       };
 
       if (!response.ok || !payload.ok) {
@@ -161,18 +174,14 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
         return;
       }
 
-      if (payload.requiresEmailConfirmation === false) {
-        toast.success(payload.message || 'Business Owner account created! Loading your dashboard...');
-        router.push('/dashboard');
-        router.refresh();
-      } else {
-        const confirmationText =
-          payload.message ||
-          'Verification email sent! Please confirm your email address to sign in.';
-        setSuccessMessage(confirmationText);
-        toast.success('Verification email sent! Check your inbox.');
-        registerForm.reset();
-      }
+      setOtpPending({
+        email: normalizedEmail,
+        maskedEmail: payload.maskedEmail || 'your email address',
+        otpLength: payload.otpLength ?? 6,
+        cooldownSeconds: payload.cooldownSeconds ?? 30,
+      });
+      setRegStep('otp');
+      toast.success('Verification code sent! Check your email inbox.');
     } catch {
       setServerError('Network error while creating your account. Please try again.');
     } finally {
@@ -334,6 +343,40 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
               </button>
             </form>
           )
+        ) : regStep === 'otp' && otpPending ? (
+          <OwnerOtpVerifyPanel
+            email={otpPending.email}
+            maskedEmail={otpPending.maskedEmail}
+            initialOtpLength={otpPending.otpLength}
+            initialCooldownSeconds={otpPending.cooldownSeconds}
+            onChangeEmail={() => {
+              setServerError(null);
+              setRegStep('form');
+            }}
+            onVerified={() => {
+              setServerError(null);
+              registerForm.reset();
+              setRegStep('complete');
+            }}
+          />
+        ) : regStep === 'complete' ? (
+          <div className="mt-7 space-y-5 text-center">
+            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-5">
+              <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-600" />
+              <h2 className="mt-3 text-base font-extrabold text-emerald-950">
+                Your Business Owner account has been created successfully.
+              </h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-emerald-800">
+                Your email is verified and your Business Owner profile is active. Sign in with your registered email and password to launch campaigns.
+              </p>
+            </div>
+            <Link
+              href="/owner/login"
+              className="clay-btn-primary flex w-full items-center justify-center gap-2 py-3 text-xs font-bold"
+            >
+              Continue to Sign In <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
         ) : (
           <form onSubmit={handleRegisterFormSubmit} className="mt-7 space-y-3.5" noValidate>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -410,7 +453,7 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
                 ) : null}
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#433A34] mb-1">Phone</label>
+                <label className="block text-xs font-bold text-[#433A34] mb-1">Mobile Number</label>
                 <div className="relative">
                   <Phone className="absolute left-3 top-2.5 h-4 w-4 text-[#847267]" />
                   <input
@@ -426,17 +469,31 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-[#433A34] mb-1">Password</label>
-              <input
-                type="password"
-                {...registerForm.register('password')}
-                placeholder="Min 8 chars, include a letter & number"
-                className="clay-input w-full px-3 py-2 text-xs font-semibold"
-              />
-              {registerForm.formState.errors.password ? (
-                <p className="mt-1 text-[11px] font-bold text-rose-700">{registerForm.formState.errors.password.message}</p>
-              ) : null}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#433A34] mb-1">Password</label>
+                <input
+                  type="password"
+                  {...registerForm.register('password')}
+                  placeholder="Min 8 chars, letter & number"
+                  className="clay-input w-full px-3 py-2 text-xs font-semibold"
+                />
+                {registerForm.formState.errors.password ? (
+                  <p className="mt-1 text-[11px] font-bold text-rose-700">{registerForm.formState.errors.password.message}</p>
+                ) : null}
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#433A34] mb-1">Confirm Password</label>
+                <input
+                  type="password"
+                  {...registerForm.register('confirmPassword')}
+                  placeholder="Re-enter password"
+                  className="clay-input w-full px-3 py-2 text-xs font-semibold"
+                />
+                {registerForm.formState.errors.confirmPassword ? (
+                  <p className="mt-1 text-[11px] font-bold text-rose-700">{registerForm.formState.errors.confirmPassword.message}</p>
+                ) : null}
+              </div>
             </div>
 
             <button
@@ -446,11 +503,11 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
             >
               {loading ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin" /> Creating Account...
+                  <Loader2 className="h-4 w-4 animate-spin" /> Sending Verification Code...
                 </>
               ) : (
                 <>
-                  Register Business Account <ArrowRight className="h-4 w-4" />
+                  Create Account &amp; Send OTP <ArrowRight className="h-4 w-4" />
                 </>
               )}
             </button>

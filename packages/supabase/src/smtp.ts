@@ -19,7 +19,9 @@ export interface SendEmailResult {
   ok: boolean;
   configured: boolean;
   provider: 'resend' | 'none';
+  status?: number;
   messageId?: string;
+  errorCode?: string;
   error?: string;
 }
 
@@ -77,7 +79,7 @@ export async function sendEmailViaResend(payload: SendEmailPayload): Promise<Sen
   }
 
   const fromEmail =
-    process.env.SMTP_FROM_EMAIL?.trim() || 'CREATORS CAMPAIGN <no-reply@creatorscampaign.in>';
+    process.env.SMTP_FROM_EMAIL?.trim() || 'CREATORS CAMPAIGN <onboarding@resend.dev>';
 
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -95,11 +97,18 @@ export async function sendEmailViaResend(payload: SendEmailPayload): Promise<Sen
   });
 
   if (!response.ok) {
+    const errBody = (await response.json().catch(() => ({}))) as {
+      name?: string;
+      message?: string;
+    };
     return {
       ok: false,
       configured: true,
       provider: 'resend',
-      error: `Email provider returned HTTP ${response.status}.`,
+      status: response.status,
+      errorCode: errBody.name || `http_${response.status}`,
+      error:
+        errBody.message || `Email provider returned HTTP ${response.status}.`,
     };
   }
 
@@ -108,6 +117,7 @@ export async function sendEmailViaResend(payload: SendEmailPayload): Promise<Sen
     ok: true,
     configured: true,
     provider: 'resend',
+    status: response.status,
     messageId: json.id,
   };
 }
