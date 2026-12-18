@@ -12,9 +12,10 @@ type Step1Values = z.infer<typeof ownerStep1Schema>;
 type Step3Values = z.infer<typeof ownerStep3PasswordSchema>;
 
 interface OwnerPasswordStepPanelProps {
+  mode?: 'register' | 'reset';
   maskedEmail: string;
-  step1Data: Step1Values;
-  onComplete: () => void;
+  step1Data?: Step1Values;
+  onComplete: (completedEmail?: string) => void;
   onRestartRequested: () => void;
 }
 
@@ -43,6 +44,7 @@ function getPasswordStrength(password: string): {
 }
 
 export function OwnerPasswordStepPanel({
+  mode = 'register',
   maskedEmail,
   step1Data,
   onComplete,
@@ -79,36 +81,61 @@ export function OwnerPasswordStepPanel({
     setServerError(null);
 
     try {
-      const response = await fetch('/api/auth/complete-registration', {
+      const endpoint =
+        mode === 'reset'
+          ? '/api/auth/forgot-password/reset'
+          : '/api/auth/complete-registration';
+      const requestBody =
+        mode === 'reset'
+          ? {
+              password: values.password,
+              confirmPassword: values.confirmPassword,
+            }
+          : {
+              ...step1Data,
+              password: values.password,
+              confirmPassword: values.confirmPassword,
+            };
+
+      const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...step1Data,
-          password: values.password,
-          confirmPassword: values.confirmPassword,
-        }),
+        body: JSON.stringify(requestBody),
       });
 
       const payload = (await response.json().catch(() => ({}))) as {
         ok?: boolean;
         code?: string;
+        email?: string;
         error?: string;
       };
 
       if (!response.ok || !payload.ok) {
-        const msg = payload.error || 'Could not create Owner account. Please try again.';
+        const msg =
+          payload.error ||
+          (mode === 'reset'
+            ? 'Could not update password. Please try again.'
+            : 'Could not create Owner account. Please try again.');
         setServerError(msg);
         toast.error(msg);
-        if (payload.code === 'OTP_SESSION_REQUIRED') {
+        if (payload.code === 'OTP_SESSION_REQUIRED' || payload.code === 'RESET_SESSION_REQUIRED') {
           onRestartRequested();
         }
         return;
       }
 
-      toast.success('Your Business Account Has Been Created!');
-      onComplete();
+      toast.success(
+        mode === 'reset'
+          ? 'Password updated! Sign in with your new password.'
+          : 'Your Business Account Has Been Created!'
+      );
+      onComplete(payload.email);
     } catch {
-      setServerError('Network error while creating your account. Please try again.');
+      setServerError(
+        mode === 'reset'
+          ? 'Network error while updating your password. Please try again.'
+          : 'Network error while creating your account. Please try again.'
+      );
     } finally {
       submitLockRef.current = false;
       setSubmitting(false);
@@ -127,9 +154,19 @@ export function OwnerPasswordStepPanel({
         <div className="mx-auto mb-2 flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-[0_6px_16px_rgba(5,150,105,0.25)]">
           <CheckCircle2 className="h-5 w-5" />
         </div>
-        <h2 className="text-lg font-extrabold text-[#1F1A17]">Secure Your Business Account</h2>
+        <h2 className="text-lg font-extrabold text-[#1F1A17]">
+          {mode === 'reset' ? 'Set Your New Password' : 'Secure Your Business Account'}
+        </h2>
         <p className="mt-1 text-xs leading-relaxed text-[#433A34]">
-          Your email (<span className="font-bold">{maskedEmail}</span>) is verified. Now create a password to access your Owner Dashboard.
+          {mode === 'reset' ? (
+            <>
+              Reset code verified for <span className="font-bold">{maskedEmail}</span>. Enter a new password to sign in.
+            </>
+          ) : (
+            <>
+              Your email (<span className="font-bold">{maskedEmail}</span>) is verified. Now create a password to access your Owner Dashboard.
+            </>
+          )}
         </p>
       </div>
 
@@ -235,11 +272,13 @@ export function OwnerPasswordStepPanel({
         >
           {submitting ? (
             <>
-              <Loader2 className="h-4 w-4 animate-spin" /> Creating Owner Account...
+              <Loader2 className="h-4 w-4 animate-spin" />{' '}
+              {mode === 'reset' ? 'Updating Password...' : 'Creating Owner Account...'}
             </>
           ) : (
             <>
-              Create Owner Account <ArrowRight className="h-4 w-4" />
+              {mode === 'reset' ? 'Update Password & Return to Login' : 'Create Owner Account'}{' '}
+              <ArrowRight className="h-4 w-4" />
             </>
           )}
         </button>

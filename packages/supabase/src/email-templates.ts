@@ -13,20 +13,31 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-/**
- * Generates the branded CREATORS CAMPAIGN 4-digit Email OTP verification template
- * using our orange (#F15A24) and warm cream (#FFF8EF) visual identity.
- */
-export function buildOwnerOtpVerificationEmail(rawOtp: string): BrandedEmailContent {
+function buildFourDigitOtpEmailTemplate({
+  rawOtp,
+  subject,
+  headline,
+  greeting,
+  intro,
+  footerNote,
+  ignoreNote,
+}: {
+  rawOtp: string;
+  subject: string;
+  headline: string;
+  greeting: string;
+  intro: string;
+  footerNote: string;
+  ignoreNote: string;
+}): BrandedEmailContent {
   const safeOtp = escapeHtml(rawOtp.trim());
-  const subject = 'Verify Your Business Owner Account';
 
   const html = `<!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${subject}</title>
+    <title>${escapeHtml(subject)}</title>
   </head>
   <body style="margin:0;padding:0;background-color:#FFF8EF;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#25211E;">
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#FFF8EF;padding:32px 16px;">
@@ -39,17 +50,17 @@ export function buildOwnerOtpVerificationEmail(rawOtp: string): BrandedEmailCont
                   CREATORS CAMPAIGN
                 </div>
                 <h1 style="margin:14px 0 0 0;color:#FFFFFF;font-size:22px;font-weight:800;line-height:1.3;">
-                  Verify Your Business Owner Account
+                  ${escapeHtml(headline)}
                 </h1>
               </td>
             </tr>
             <tr>
               <td style="padding:32px;">
                 <p style="margin:0 0 14px 0;font-size:15px;font-weight:700;color:#25211E;">
-                  Welcome to Creators Campaign!
+                  ${escapeHtml(greeting)}
                 </p>
                 <p style="margin:0 0 24px 0;font-size:14px;line-height:1.6;color:#5C4F47;">
-                  Enter the 4-digit verification code below on the registration page to confirm your email address and complete your Business Owner account setup.
+                  ${escapeHtml(intro)}
                 </p>
                 <div style="margin:0 0 24px 0;padding:22px 16px;background-color:#FFF4EC;border:2px dashed #F15A24;border-radius:16px;text-align:center;">
                   <div style="font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#C93B1B;margin-bottom:10px;">
@@ -63,7 +74,7 @@ export function buildOwnerOtpVerificationEmail(rawOtp: string): BrandedEmailCont
                   This 4-digit code expires in 10 minutes.
                 </p>
                 <p style="margin:0 0 24px 0;font-size:13px;line-height:1.6;color:#75665D;">
-                  If you did not request this registration, you can safely ignore this email.
+                  ${escapeHtml(ignoreNote)}
                 </p>
                 <p style="margin:0;font-size:14px;font-weight:700;color:#25211E;">
                   Regards,<br />
@@ -73,7 +84,7 @@ export function buildOwnerOtpVerificationEmail(rawOtp: string): BrandedEmailCont
             </tr>
             <tr>
               <td style="background-color:#FAF1E8;padding:16px 32px;text-align:center;font-size:11px;color:#75665D;border-top:1px solid #F0E1D4;">
-                Businesses Create. Creators Apply. · Email Verification
+                ${escapeHtml(footerNote)}
               </td>
             </tr>
           </table>
@@ -84,18 +95,52 @@ export function buildOwnerOtpVerificationEmail(rawOtp: string): BrandedEmailCont
 </html>`;
 
   const text = [
-    'Welcome to Creators Campaign!',
+    greeting,
     '',
-    'Enter the 4-digit verification code below to confirm your email address and complete your Business Owner registration.',
+    intro,
     '',
     `4-Digit Verification Code: ${rawOtp.trim()}`,
     '',
     'This 4-digit code expires in 10 minutes.',
-    'If you did not request this registration, you can safely ignore this email.',
+    ignoreNote,
     '',
     'Regards,',
     'CREATORS CAMPAIGN Team',
   ].join('\n');
 
   return { subject, html, text };
+}
+
+/**
+ * Generates the branded CREATORS CAMPAIGN 4-digit Email OTP verification template
+ * using our orange (#F15A24) and warm cream (#FFF8EF) visual identity.
+ */
+export function buildOwnerOtpVerificationEmail(rawOtp: string): BrandedEmailContent {
+  return buildFourDigitOtpEmailTemplate({
+    rawOtp,
+    subject: 'Verify Your Business Owner Account',
+    headline: 'Verify Your Business Owner Account',
+    greeting: 'Welcome to Creators Campaign!',
+    intro:
+      'Enter the 4-digit verification code below on the registration page to confirm your email address and complete your Business Owner account setup.',
+    ignoreNote: 'If you did not request this registration, you can safely ignore this email.',
+    footerNote: 'Businesses Create. Creators Apply. · Email Verification',
+  });
+}
+
+/**
+ * Generates the branded CREATORS CAMPAIGN 4-digit Password Reset OTP email template.
+ */
+export function buildOwnerPasswordResetOtpEmail(rawOtp: string): BrandedEmailContent {
+  return buildFourDigitOtpEmailTemplate({
+    rawOtp,
+    subject: 'Reset Your Business Owner Password',
+    headline: 'Password Reset Verification Code',
+    greeting: 'Reset Your Password',
+    intro:
+      'Enter the 4-digit verification code below on the Owner Sign In page to verify your identity and set a new password.',
+    ignoreNote:
+      'If you did not request a password reset, you can safely ignore this email and keep your current password.',
+    footerNote: 'Businesses Create. Creators Apply. · Password Recovery',
+  });
 }

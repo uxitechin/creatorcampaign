@@ -10,8 +10,10 @@ import { ownerLoginSchema, ownerStep1Schema } from '@promo/validations';
 import { createBrowserSupabaseClient, isSupabaseConfigured } from '@promo/supabase';
 import { BrandMark, DisconnectedNoticeModal, UxitechAttribution } from '@promo/shared-ui';
 import {
+  ArrowLeft,
   ArrowRight,
   Building2,
+  CheckCircle2,
   Eye,
   Globe,
   Loader2,
@@ -52,6 +54,29 @@ const REGISTRATION_STEPS = [
   { key: 'password', num: '03', label: 'Create Password' },
 ] as const;
 
+function GoogleLogoIcon() {
+  return (
+    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+      />
+    </svg>
+  );
+}
+
 function getSafeNextPath(rawNext: string | null): string {
   if (!rawNext || !rawNext.startsWith('/') || rawNext.startsWith('//')) {
     return '/dashboard';
@@ -63,16 +88,32 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
   const searchParams = useSearchParams();
   const nextPath = getSafeNextPath(searchParams.get('next'));
   const authErrorParam = searchParams.get('error');
+  const authMessageParam = searchParams.get('message');
 
   const [noticeOpen, setNoticeOpen] = useState(false);
-  const [serverError, setServerError] = useState<string | null>(
-    authErrorParam === 'unauthorized'
-      ? 'This account does not have active Business Owner access.'
-      : null
-  );
-  const [forgotOpen, setForgotOpen] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(() => {
+    if (authErrorParam === 'unauthorized') {
+      return 'This account does not have active Business Owner access.';
+    }
+    if (authErrorParam === 'registration_disabled') {
+      return 'New Business Owner registration is currently disabled by an administrator.';
+    }
+    if (authErrorParam === 'oauth') {
+      return authMessageParam || 'Google sign-in could not be completed. Please try again.';
+    }
+    return null;
+  });
+  const [resetSuccessMessage, setResetSuccessMessage] = useState<string | null>(null);
+  const [forgotStep, setForgotStep] = useState<'none' | 'email' | 'otp' | 'password'>('none');
   const [recoveryEmail, setRecoveryEmail] = useState('');
   const [recoverySending, setRecoverySending] = useState(false);
+  const [recoveryPending, setRecoveryPending] = useState<{
+    email: string;
+    maskedEmail: string;
+    otpLength: number;
+    cooldownSeconds: number;
+  } | null>(null);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const [regStep, setRegStep] = useState<'details' | 'otp' | 'password' | 'complete'>('details');
@@ -119,7 +160,7 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
             setOtpPending({
               email: data.step1.email,
               maskedEmail: data.maskedEmail || 'your verified email',
-              otpLength: 6,
+              otpLength: 4,
               cooldownSeconds: 0,
             });
             setRegStep('password');
@@ -294,27 +335,94 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
     }
   };
 
-  const handleSendRecovery = async (e: React.FormEvent) => {
+  const handleSendRecoveryCode = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!recoveryEmail.trim()) {
-      toast.error('Enter your registered email address.');
+    if (recoverySending) return;
+    if (handleDisconnectedAttempt('Password Recovery')) return;
+
+    const trimmedEmail = recoveryEmail.trim().toLowerCase();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      const msg = 'Enter the registered email address for your Business Owner account.';
+      setServerError(msg);
+      toast.error(msg);
       return;
     }
-    const supabase = createBrowserSupabaseClient();
-    if (!supabase) return;
+
     setRecoverySending(true);
+    setServerError(null);
+    setResetSuccessMessage(null);
     try {
-      const { error } = await supabase.auth.resetPasswordForEmail(recoveryEmail.trim(), {
-        redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
+      const response = await fetch('/api/auth/forgot-password/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: trimmedEmail }),
       });
-      if (error) {
-        toast.error(error.message);
-      } else {
-        toast.success('If an account exists for this email, a reset link has been sent.');
-        setForgotOpen(false);
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        maskedEmail?: string;
+        otpLength?: number;
+        cooldownSeconds?: number;
+        error?: string;
+      };
+
+      if (!response.ok || !payload.ok) {
+        const msg = payload.error || 'Could not send 4-digit reset code.';
+        setServerError(msg);
+        toast.error(msg);
+        return;
       }
+
+      setRecoveryPending({
+        email: trimmedEmail,
+        maskedEmail: payload.maskedEmail || 'your email address',
+        otpLength: payload.otpLength ?? 4,
+        cooldownSeconds: payload.cooldownSeconds ?? 30,
+      });
+      setForgotStep('otp');
+      toast.success('4-digit password reset code sent to your email!');
+    } catch {
+      setServerError('Network error while sending password reset code. Please try again.');
     } finally {
       setRecoverySending(false);
+    }
+  };
+
+  const handleGoogleContinue = async () => {
+    if (googleLoading || loading) return;
+    if (handleDisconnectedAttempt('Google Sign-In')) return;
+
+    const supabase = createBrowserSupabaseClient();
+    if (!supabase) {
+      setServerError('Authentication client unavailable.');
+      return;
+    }
+
+    setGoogleLoading(true);
+    setServerError(null);
+    setResetSuccessMessage(null);
+    try {
+      const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}`;
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo,
+          queryParams: {
+            prompt: 'select_account',
+          },
+        },
+      });
+      if (error) {
+        const msg = error.message.toLowerCase().includes('provider')
+          ? 'Google Sign-In is not enabled yet in Supabase Auth providers.'
+          : error.message || 'Could not start Google Sign-In.';
+        setServerError(msg);
+        toast.error(msg);
+        setGoogleLoading(false);
+      }
+    } catch {
+      setServerError('Could not connect to Google Sign-In. Please try again.');
+      setGoogleLoading(false);
     }
   };
 
@@ -326,14 +434,26 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
 
   const headerTitle =
     mode === 'login'
-      ? 'Business Owner Sign In'
+      ? forgotStep === 'email'
+        ? 'Reset Your Password'
+        : forgotStep === 'otp'
+        ? 'Verify Reset Code'
+        : forgotStep === 'password'
+        ? 'Create New Password'
+        : 'Business Owner Sign In'
       : regStep === 'complete'
       ? 'Account Verified'
       : 'Create Your Business Account';
 
   const headerSubtitle =
     mode === 'login'
-      ? 'Manage promotional campaigns and review creator applications.'
+      ? forgotStep === 'email'
+        ? 'Enter your registered Business Owner email to receive a 4-digit reset code.'
+        : forgotStep === 'otp'
+        ? 'Enter the 4-digit verification code sent to your registered email.'
+        : forgotStep === 'password'
+        ? 'Set a strong new password to sign in to your Owner Dashboard.'
+        : 'Manage promotional campaigns and review creator applications.'
       : regStep === 'details'
       ? 'Set up your business profile to start publishing promotional campaigns.'
       : regStep === 'otp'
@@ -405,105 +525,204 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
           </div>
         ) : null}
 
+        {resetSuccessMessage ? (
+          <div
+            role="status"
+            className="mt-5 rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs font-bold text-emerald-800 flex items-center gap-2"
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>{resetSuccessMessage}</span>
+          </div>
+        ) : null}
+
         {mode === 'login' ? (
-          forgotOpen ? (
-            <form onSubmit={handleSendRecovery} className="mt-7 space-y-4">
+          forgotStep === 'email' ? (
+            <form onSubmit={handleSendRecoveryCode} className="mt-7 space-y-4">
               <div>
-                <label className="block text-xs font-bold text-[#433A34] mb-1.5">
-                  Account Email for Password Reset
-                </label>
-                <input
-                  type="email"
-                  value={recoveryEmail}
-                  onChange={(e) => setRecoveryEmail(e.target.value)}
-                  placeholder="owner@company.com"
-                  className="clay-input w-full px-4 py-2.5 text-xs font-semibold"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={recoverySending}
-                className="clay-btn-primary w-full py-3 text-xs font-bold disabled:opacity-60"
-              >
-                {recoverySending ? 'Sending Reset Link...' : 'Send Recovery Email'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setForgotOpen(false)}
-                className="clay-btn-secondary w-full py-2.5 text-xs font-bold"
-              >
-                Back to Sign In
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={handleLoginFormSubmit} className="mt-7 space-y-4" noValidate>
-              <div>
-                <label htmlFor="owner-email" className="block text-xs font-bold text-[#433A34] mb-1.5">
-                  Work Email
+                <label htmlFor="recovery-email" className="block text-xs font-bold text-[#433A34] mb-1.5">
+                  Registered Account Email
                 </label>
                 <div className="relative">
                   <Mail className="absolute left-3.5 top-3 h-4 w-4 text-[#847267]" />
                   <input
-                    id="owner-email"
+                    id="recovery-email"
                     type="email"
-                    {...loginForm.register('email')}
+                    value={recoveryEmail}
+                    onChange={(e) => setRecoveryEmail(e.target.value)}
                     placeholder="owner@company.com"
                     className="clay-input w-full pl-10 pr-4 py-2.5 text-sm sm:text-xs font-semibold"
                   />
                 </div>
-                {loginForm.formState.errors.email ? (
-                  <p className="mt-1 text-[11px] font-bold text-rose-700">
-                    {loginForm.formState.errors.email.message}
-                  </p>
-                ) : null}
+                <p className="mt-1.5 text-[11px] text-[#75665D]">
+                  We&apos;ll send a 4-digit verification code if this email matches an active Business Owner account.
+                </p>
               </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label htmlFor="owner-password" className="block text-xs font-bold text-[#433A34]">
-                    Password
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setForgotOpen(true)}
-                    className="text-[11px] font-bold text-[#D94524] hover:underline"
-                  >
-                    Forgot password?
-                  </button>
-                </div>
-                <div className="relative">
-                  <Lock className="absolute left-3.5 top-3 h-4 w-4 text-[#847267]" />
-                  <input
-                    id="owner-password"
-                    type="password"
-                    {...loginForm.register('password')}
-                    placeholder="••••••••"
-                    className="clay-input w-full pl-10 pr-4 py-2.5 text-sm sm:text-xs font-semibold"
-                  />
-                </div>
-                {loginForm.formState.errors.password ? (
-                  <p className="mt-1 text-[11px] font-bold text-rose-700">
-                    {loginForm.formState.errors.password.message}
-                  </p>
-                ) : null}
-              </div>
-
               <button
                 type="submit"
-                disabled={loading}
-                className="clay-btn-primary mt-2 flex w-full items-center justify-center gap-2 py-3 text-xs font-bold disabled:opacity-60"
+                disabled={recoverySending}
+                className="clay-btn-primary flex w-full items-center justify-center gap-2 py-3 text-xs font-bold disabled:opacity-60"
               >
-                {loading ? (
+                {recoverySending ? (
                   <>
-                    <Loader2 className="h-4 w-4 animate-spin" /> Signing In...
+                    <Loader2 className="h-4 w-4 animate-spin" /> Sending 4-Digit Code...
                   </>
                 ) : (
                   <>
-                    Sign In to Owner Portal <ArrowRight className="h-4 w-4" />
+                    Send 4-Digit Reset Code <ArrowRight className="h-4 w-4" />
                   </>
                 )}
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setServerError(null);
+                  setForgotStep('none');
+                }}
+                className="clay-btn-secondary flex w-full items-center justify-center gap-1.5 py-2.5 text-xs font-bold"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> Back to Sign In
+              </button>
             </form>
+          ) : forgotStep === 'otp' && recoveryPending ? (
+            <OwnerOtpVerifyPanel
+              email={recoveryPending.email}
+              maskedEmail={recoveryPending.maskedEmail}
+              initialOtpLength={recoveryPending.otpLength}
+              initialCooldownSeconds={recoveryPending.cooldownSeconds}
+              verifyEndpoint="/api/auth/forgot-password/verify"
+              resendEndpoint="/api/auth/forgot-password/request"
+              idleHeading="Verify Password Reset Code"
+              successHeading="Code Verified Successfully"
+              successSubtext="Preparing your new password form..."
+              onChangeEmail={() => {
+                setServerError(null);
+                setForgotStep('email');
+              }}
+              onVerified={() => {
+                setServerError(null);
+                setForgotStep('password');
+              }}
+            />
+          ) : forgotStep === 'password' && recoveryPending ? (
+            <OwnerPasswordStepPanel
+              mode="reset"
+              maskedEmail={recoveryPending.maskedEmail}
+              onComplete={(updatedEmail) => {
+                setServerError(null);
+                setForgotStep('none');
+                setRecoveryPending(null);
+                if (updatedEmail) {
+                  loginForm.setValue('email', updatedEmail);
+                }
+                loginForm.setValue('password', '');
+                setResetSuccessMessage('Password updated successfully. Sign in with your new password.');
+              }}
+              onRestartRequested={() => {
+                setForgotStep('email');
+              }}
+            />
+          ) : (
+            <div className="mt-7 space-y-4">
+              <form onSubmit={handleLoginFormSubmit} className="space-y-4" noValidate>
+                <div>
+                  <label htmlFor="owner-email" className="block text-xs font-bold text-[#433A34] mb-1.5">
+                    Work Email
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3.5 top-3 h-4 w-4 text-[#847267]" />
+                    <input
+                      id="owner-email"
+                      type="email"
+                      {...loginForm.register('email')}
+                      placeholder="owner@company.com"
+                      className="clay-input w-full pl-10 pr-4 py-2.5 text-sm sm:text-xs font-semibold"
+                    />
+                  </div>
+                  {loginForm.formState.errors.email ? (
+                    <p className="mt-1 text-[11px] font-bold text-rose-700">
+                      {loginForm.formState.errors.email.message}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label htmlFor="owner-password" className="block text-xs font-bold text-[#433A34]">
+                      Password
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setServerError(null);
+                        setResetSuccessMessage(null);
+                        setRecoveryEmail(loginForm.getValues('email') || '');
+                        setForgotStep('email');
+                      }}
+                      className="text-[11px] font-bold text-[#D94524] hover:underline"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <Lock className="absolute left-3.5 top-3 h-4 w-4 text-[#847267]" />
+                    <input
+                      id="owner-password"
+                      type="password"
+                      {...loginForm.register('password')}
+                      placeholder="••••••••"
+                      className="clay-input w-full pl-10 pr-4 py-2.5 text-sm sm:text-xs font-semibold"
+                    />
+                  </div>
+                  {loginForm.formState.errors.password ? (
+                    <p className="mt-1 text-[11px] font-bold text-rose-700">
+                      {loginForm.formState.errors.password.message}
+                    </p>
+                  ) : null}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading || googleLoading}
+                  className="clay-btn-primary mt-2 flex w-full items-center justify-center gap-2 py-3 text-xs font-bold disabled:opacity-60"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" /> Signing In...
+                    </>
+                  ) : (
+                    <>
+                      Sign In to Owner Portal <ArrowRight className="h-4 w-4" />
+                    </>
+                  )}
+                </button>
+              </form>
+
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-[#E7D9CD]" />
+                <span className="mx-3 shrink-0 text-[11px] font-bold uppercase tracking-wider text-[#847267]">
+                  or continue with
+                </span>
+                <div className="flex-grow border-t border-[#E7D9CD]" />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleGoogleContinue()}
+                disabled={googleLoading || loading}
+                className="clay-btn-secondary flex w-full items-center justify-center gap-2.5 py-2.5 text-xs font-bold text-[#1F1A17] disabled:opacity-60"
+              >
+                {googleLoading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin text-[#F15A24]" /> Connecting to Google...
+                  </>
+                ) : (
+                  <>
+                    <GoogleLogoIcon />
+                    Continue with Google
+                  </>
+                )}
+              </button>
+            </div>
           )
         ) : regStep === 'otp' && otpPending ? (
           <OwnerOtpVerifyPanel
@@ -804,7 +1023,7 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
 
             <button
               type="submit"
-              disabled={!registerForm.formState.isValid || loading}
+              disabled={!registerForm.formState.isValid || loading || googleLoading}
               className="clay-btn-primary flex w-full items-center justify-center gap-2 py-3.5 text-xs font-bold disabled:opacity-55"
             >
               {loading ? (
@@ -814,6 +1033,32 @@ function OwnerAuthFormInner({ mode }: { mode: 'login' | 'register' }) {
               ) : (
                 <>
                   Continue – Verify Email <ArrowRight className="h-4 w-4" />
+                </>
+              )}
+            </button>
+
+            <div className="relative flex items-center py-1">
+              <div className="flex-grow border-t border-[#E7D9CD]" />
+              <span className="mx-3 shrink-0 text-[11px] font-bold uppercase tracking-wider text-[#847267]">
+                or continue with
+              </span>
+              <div className="flex-grow border-t border-[#E7D9CD]" />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleGoogleContinue()}
+              disabled={googleLoading || loading}
+              className="clay-btn-secondary flex w-full items-center justify-center gap-2.5 py-3 text-xs font-bold text-[#1F1A17] disabled:opacity-60"
+            >
+              {googleLoading ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin text-[#F15A24]" /> Connecting to Google...
+                </>
+              ) : (
+                <>
+                  <GoogleLogoIcon />
+                  Continue with Google (then complete business details)
                 </>
               )}
             </button>

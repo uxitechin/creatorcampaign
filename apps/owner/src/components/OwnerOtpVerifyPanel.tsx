@@ -9,6 +9,11 @@ interface OwnerOtpVerifyPanelProps {
   maskedEmail: string;
   initialOtpLength?: number;
   initialCooldownSeconds?: number;
+  verifyEndpoint?: string;
+  resendEndpoint?: string;
+  idleHeading?: string;
+  successHeading?: string;
+  successSubtext?: string;
   onChangeEmail: () => void;
   onVerified: () => void;
 }
@@ -27,6 +32,11 @@ export function OwnerOtpVerifyPanel({
   maskedEmail,
   initialOtpLength = 4,
   initialCooldownSeconds = 30,
+  verifyEndpoint = '/api/auth/verify-otp',
+  resendEndpoint = '/api/auth/resend-otp',
+  idleHeading = 'Verify Your Business Email',
+  successHeading = 'Email Verified Successfully',
+  successSubtext = 'Preparing your secure password setup step...',
   onChangeEmail,
   onVerified,
 }: OwnerOtpVerifyPanelProps) {
@@ -98,7 +108,7 @@ export function OwnerOtpVerifyPanel({
     setInfoMessage(null);
 
     try {
-      const response = await fetch('/api/auth/verify-otp', {
+      const response = await fetch(verifyEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, otp: codeToCheck }),
@@ -135,8 +145,8 @@ export function OwnerOtpVerifyPanel({
 
       setVisualState('success');
       setRemainingAttempts(null);
-      setInfoMessage('Email Verified Successfully');
-      toast.success('Email Verified Successfully');
+      setInfoMessage(successHeading);
+      toast.success(successHeading);
       transitionTimerRef.current = window.setTimeout(() => {
         onVerified();
       }, 1150);
@@ -269,7 +279,7 @@ export function OwnerOtpVerifyPanel({
     setRemainingAttempts(null);
 
     try {
-      const response = await fetch('/api/auth/resend-otp', {
+      const response = await fetch(resendEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email }),
@@ -311,11 +321,11 @@ export function OwnerOtpVerifyPanel({
     <div className="otp-step-enter mt-6 space-y-5">
       <div className="rounded-2xl border border-[#F3D8C6] bg-gradient-to-b from-[#FFF4EB] to-[#FFFAF6] px-5 py-4 text-center shadow-[0_10px_24px_rgba(241,90,36,0.08)]">
         <h2 className="text-lg font-extrabold text-[#1F1A17]">
-          {isSuccess ? 'Email Verified Successfully' : 'Verify Your Business Email'}
+          {isSuccess ? successHeading : idleHeading}
         </h2>
         <p className="mt-1 text-xs leading-relaxed text-[#665951]">
           {isSuccess ? (
-            'Preparing your secure password setup step...'
+            successSubtext
           ) : (
             <>
               We&apos;ve sent a 4-digit verification code to{' '}
@@ -453,7 +463,7 @@ export function OwnerOtpVerifyPanel({
             </>
           ) : isSuccess ? (
             <>
-              <CheckCircle2 className="h-4 w-4" /> Email Verified Successfully
+              <CheckCircle2 className="h-4 w-4" /> {successHeading}
             </>
           ) : (
             'Verify 4-Digit Code'

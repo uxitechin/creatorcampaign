@@ -72,7 +72,16 @@ export type PortalAuthResolution =
   | { status: 'unauthenticated' }
   | { status: 'unauthorized' }
   | { status: 'no_publisher' }
+  | { status: 'incomplete_profile' }
   | { status: 'ok'; context: PortalSessionContext };
+
+export function isOwnerPublisherProfileComplete(pubRow: Record<string, unknown> | null | undefined): boolean {
+  if (!pubRow) return false;
+  const orgName = String(pubRow.organization_name ?? '').trim();
+  const phone = String(pubRow.phone ?? '').trim();
+  const city = String(pubRow.city ?? '').trim();
+  return orgName.length >= 2 && phone.length >= 7 && city.length >= 2;
+}
 
 async function hasSupabaseAuthCookie(): Promise<boolean> {
   try {
@@ -140,7 +149,7 @@ const resolvePortalAuthStateInternal = cache(
       requiredRole === 'OWNER'
         ? lookupDb
             .from('publisher_profiles')
-            .select('id, organization_name, publisher_type, website_url, city, phone, description, verified')
+            .select('id, organization_name, publisher_type, website_url, city, phone, description, verified, account_status')
             .eq('user_id', userId)
             .maybeSingle()
         : Promise.resolve({ data: null, error: null }),
@@ -152,19 +161,18 @@ const resolvePortalAuthStateInternal = cache(
     }
 
     const normalizedRole = normalizePortalRole(profileRow.role);
-    if (
-      profileRow.is_suspended ||
-      profileRow.is_active === false ||
-      normalizedRole !== requiredRole
-    ) {
+    if (profileRow.is_suspended || normalizedRole !== requiredRole) {
       return { status: 'unauthorized' };
     }
 
     let publisherProfile: PortalSessionContext['publisherProfile'] = null;
     if (requiredRole === 'OWNER') {
-      const pubRow = publisherResult.data;
+      const pubRow = publisherResult.data as Record<string, unknown> | null;
       if (!pubRow) {
         return { status: 'no_publisher' };
+      }
+      if (!isOwnerPublisherProfileComplete(pubRow)) {
+        return { status: 'incomplete_profile' };
       }
       const pubTypeRaw = String(pubRow.publisher_type ?? 'BRAND').toUpperCase();
       publisherProfile = {
@@ -178,6 +186,10 @@ const resolvePortalAuthStateInternal = cache(
         description: String(pubRow.description ?? ''),
         verified: Boolean(pubRow.verified),
       };
+    }
+
+    if (profileRow.is_active === false) {
+      return { status: 'unauthorized' };
     }
 
     return {
@@ -252,11 +264,17 @@ export async function requirePortalApiContext(
     };
   }
 
-  if (resolution.status === 'no_publisher') {
+  if (resolution.status === 'no_publisher' || resolution.status === 'incomplete_profile') {
     return {
       ok: false,
       response: NextResponse.json(
-        { ok: false, error: 'Business profile not provisioned for this account.' },
+        {
+          ok: false,
+          error:
+            resolution.status === 'incomplete_profile'
+              ? 'Please finish entering your Business Owner profile details before accessing the workspace.'
+              : 'Business profile not provisioned for this account.',
+        },
         { status: 403 }
       ),
     };

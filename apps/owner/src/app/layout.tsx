@@ -11,6 +11,7 @@ import './globals.css';
 const OWNER_AUTH_PATHS = new Set([
   '/owner/login',
   '/owner/register',
+  '/owner/onboarding',
   '/login',
   '/register',
   '/reset-password',
@@ -71,6 +72,9 @@ export default async function RootLayout({
     const resolution = await resolvePortalAuthResolution('OWNER');
     if (resolution.status === 'unauthenticated') {
       redirect('/owner/login');
+    }
+    if (resolution.status === 'incomplete_profile') {
+      redirect('/owner/onboarding');
     }
     if (resolution.status === 'unauthorized' || resolution.status === 'no_publisher') {
       redirect('/owner/login?error=unauthorized');

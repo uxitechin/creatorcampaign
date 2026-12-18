@@ -20,8 +20,14 @@ export function generateFourDigitOtp(): string {
   return String(crypto.randomInt(0, 10_000)).padStart(OWNER_OTP_LENGTH, '0');
 }
 
-export function hashOwnerOtp(userId: string, email: string, otp: string): string {
-  const payload = `${userId}:${email.trim().toLowerCase()}:${otp.trim()}`;
+export function hashOwnerOtp(
+  userId: string,
+  email: string,
+  otp: string,
+  purpose: 'register' | 'reset' = 'register'
+): string {
+  const prefix = purpose === 'reset' ? 'reset:' : '';
+  const payload = `${prefix}${userId}:${email.trim().toLowerCase()}:${otp.trim()}`;
   return crypto.createHmac('sha256', getOtpHmacSecret()).update(payload).digest('hex');
 }
 
@@ -29,12 +35,13 @@ export function verifyOwnerOtpHash(
   userId: string,
   email: string,
   otp: string,
-  storedHex: string
+  storedHex: string,
+  purpose: 'register' | 'reset' = 'register'
 ): boolean {
   if (!storedHex || !/^[a-f0-9]{64}$/i.test(storedHex)) {
     return false;
   }
-  const candidateHex = hashOwnerOtp(userId, email, otp);
+  const candidateHex = hashOwnerOtp(userId, email, otp, purpose);
   const a = Buffer.from(candidateHex, 'hex');
   const b = Buffer.from(storedHex, 'hex');
   if (a.length !== b.length) return false;

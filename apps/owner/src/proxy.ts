@@ -4,6 +4,7 @@ import { handlePortalProxy } from '@promo/supabase/proxy';
 const PUBLIC_PATHS = new Set([
   '/owner/login',
   '/owner/register',
+  '/owner/onboarding',
   '/login',
   '/register',
   '/reset-password',

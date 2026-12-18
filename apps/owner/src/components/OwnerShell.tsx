@@ -133,6 +133,7 @@ export function OwnerShell({
   const isAuthPage =
     pathname === '/owner/login' ||
     pathname === '/owner/register' ||
+    pathname === '/owner/onboarding' ||
     pathname === '/login' ||
     pathname === '/register' ||
     pathname === '/reset-password';
