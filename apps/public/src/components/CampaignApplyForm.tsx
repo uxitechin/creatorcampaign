@@ -9,6 +9,7 @@ import { z } from 'zod';
 import type { Campaign, CampaignRequirement } from '@promo/shared-types';
 import {
   influencerApplicationSchema,
+  isInstagramUrlRequirement,
   validateDynamicRequirementAnswers,
 } from '@promo/validations';
 import { isSupabaseConfigured } from '@promo/supabase';
@@ -48,10 +49,19 @@ export function CampaignApplyForm({ campaign }: { campaign: Campaign }) {
     [campaign.requirements]
   );
 
-  const showInstagramFollowers =
-    campaign.platform === 'INSTAGRAM' ||
-    campaign.platform === 'BOTH' ||
-    campaign.platform === 'OTHER';
+  const ownerInstagramUrlReq = useMemo(
+    () => requirements.find((req) => isInstagramUrlRequirement(req)) ?? null,
+    [requirements]
+  );
+
+  const customRequirementsToRender = useMemo(
+    () =>
+      ownerInstagramUrlReq
+        ? requirements.filter((req) => req.id !== ownerInstagramUrlReq.id)
+        : requirements,
+    [ownerInstagramUrlReq, requirements]
+  );
+
   const showYouTubeSection =
     campaign.platform === 'YOUTUBE' || campaign.platform === 'BOTH';
   const isProfileBased = campaign.budgetMode === 'PROFILE_BASED';
@@ -110,6 +120,11 @@ export function CampaignApplyForm({ campaign }: { campaign: Campaign }) {
 
     setServerError(null);
 
+    const effectiveCustomAnswers: Record<string, unknown> = { ...customAnswers };
+    if (ownerInstagramUrlReq) {
+      effectiveCustomAnswers[ownerInstagramUrlReq.id] = values.instagramUrl;
+    }
+
     const dynamicValidation = validateDynamicRequirementAnswers(
       requirements.map((r) => ({
         id: r.id,
@@ -119,7 +134,7 @@ export function CampaignApplyForm({ campaign }: { campaign: Campaign }) {
         options: r.options,
         isRequired: r.isRequired,
       })),
-      customAnswers
+      effectiveCustomAnswers
     );
 
     if (!dynamicValidation.valid) {
@@ -138,7 +153,7 @@ export function CampaignApplyForm({ campaign }: { campaign: Campaign }) {
     const submissionPayload = {
       ...values,
       email: typeof emailAnswer?.value === 'string' ? emailAnswer.value : values.email,
-      customAnswers,
+      customAnswers: effectiveCustomAnswers,
     };
 
     if (!supabaseConnected) {
@@ -394,10 +409,10 @@ export function CampaignApplyForm({ campaign }: { campaign: Campaign }) {
         ) : null}
 
         <form onSubmit={handleSubmit(onSubmit)} className="mt-7 space-y-8" noValidate>
-          {/* 1. Global Mandatory Fields */}
+          {/* 1. Mandatory Requirements */}
           <section className="space-y-4">
             <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#D94524]">
-              1. Mandatory Creator Information
+              1. Mandatory Requirements
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -441,64 +456,70 @@ export function CampaignApplyForm({ campaign }: { campaign: Campaign }) {
                   </p>
                 ) : null}
               </div>
-            </div>
-          </section>
 
-          {/* 2. Platform-Specific Social Media Profiles */}
-          <section className="space-y-4">
-            <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#D94524]">
-              2. Social Media Profile{showYouTubeSection ? 's' : ''}
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label
-                  htmlFor="instagramUrl"
-                  className="block text-xs font-bold text-[#433A34] mb-1.5"
-                >
-                  Instagram Profile URL *
-                </label>
-                <input
-                  id="instagramUrl"
-                  type="url"
-                  inputMode="url"
-                  {...register('instagramUrl')}
-                  placeholder="https://instagram.com/yourhandle"
-                  className="clay-inset w-full px-4 py-3 text-sm sm:text-xs font-semibold text-[#1F1A17] focus:outline-2 focus:outline-[#FF6B4A]"
-                />
-                {errors.instagramUrl ? (
-                  <p className="mt-1 text-[11px] font-bold text-rose-700">
-                    {errors.instagramUrl.message}
-                  </p>
-                ) : null}
-              </div>
-
-              {showInstagramFollowers ? (
-                <div>
+              {ownerInstagramUrlReq ? (
+                <div className="sm:col-span-2">
                   <label
-                    htmlFor="instagramFollowers"
+                    htmlFor="instagramUrl"
                     className="block text-xs font-bold text-[#433A34] mb-1.5"
                   >
-                    Instagram Followers {isProfileBased ? '*' : ''}
+                    {ownerInstagramUrlReq.title} *
                   </label>
+                  {ownerInstagramUrlReq.description ? (
+                    <p className="mb-1.5 text-[11px] text-[#665951]">
+                      {ownerInstagramUrlReq.description}
+                    </p>
+                  ) : null}
                   <input
-                    id="instagramFollowers"
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    {...register('instagramFollowers', { valueAsNumber: true })}
-                    placeholder="e.g. 25000"
+                    id="instagramUrl"
+                    type="url"
+                    inputMode="url"
+                    {...register('instagramUrl')}
+                    placeholder="https://instagram.com/yourhandle"
                     className="clay-inset w-full px-4 py-3 text-sm sm:text-xs font-semibold text-[#1F1A17] focus:outline-2 focus:outline-[#FF6B4A]"
                   />
-                  {errors.instagramFollowers ? (
+                  {errors.instagramUrl ? (
                     <p className="mt-1 text-[11px] font-bold text-rose-700">
-                      {errors.instagramFollowers.message}
+                      {errors.instagramUrl.message}
                     </p>
                   ) : null}
                 </div>
               ) : null}
+            </div>
+          </section>
 
-              {showYouTubeSection ? (
-                <>
+          {/* 2. Normal Social Media Profile Requirements (shown when Instagram URL wasn't already placed in Mandatory or YouTube is required) */}
+          {!ownerInstagramUrlReq || showYouTubeSection ? (
+            <section className="space-y-4">
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#D94524]">
+                2. Social Media Profile{!ownerInstagramUrlReq && showYouTubeSection ? 's' : ''}
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {!ownerInstagramUrlReq ? (
+                  <div>
+                    <label
+                      htmlFor="instagramUrl"
+                      className="block text-xs font-bold text-[#433A34] mb-1.5"
+                    >
+                      Instagram Profile URL *
+                    </label>
+                    <input
+                      id="instagramUrl"
+                      type="url"
+                      inputMode="url"
+                      {...register('instagramUrl')}
+                      placeholder="https://instagram.com/yourhandle"
+                      className="clay-inset w-full px-4 py-3 text-sm sm:text-xs font-semibold text-[#1F1A17] focus:outline-2 focus:outline-[#FF6B4A]"
+                    />
+                    {errors.instagramUrl ? (
+                      <p className="mt-1 text-[11px] font-bold text-rose-700">
+                        {errors.instagramUrl.message}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {showYouTubeSection ? (
                   <div>
                     <label
                       htmlFor="youtubeUrl"
@@ -520,33 +541,10 @@ export function CampaignApplyForm({ campaign }: { campaign: Campaign }) {
                       </p>
                     ) : null}
                   </div>
-
-                  <div>
-                    <label
-                      htmlFor="youtubeSubscribers"
-                      className="block text-xs font-bold text-[#433A34] mb-1.5"
-                    >
-                      YouTube Subscribers {isProfileBased ? '*' : ''}
-                    </label>
-                    <input
-                      id="youtubeSubscribers"
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      {...register('youtubeSubscribers', { valueAsNumber: true })}
-                      placeholder="e.g. 15000"
-                      className="clay-inset w-full px-4 py-3 text-sm sm:text-xs font-semibold text-[#1F1A17] focus:outline-2 focus:outline-[#FF6B4A]"
-                    />
-                    {errors.youtubeSubscribers ? (
-                      <p className="mt-1 text-[11px] font-bold text-rose-700">
-                        {errors.youtubeSubscribers.message}
-                      </p>
-                    ) : null}
-                  </div>
-                </>
-              ) : null}
-            </div>
-          </section>
+                ) : null}
+              </div>
+            </section>
+          ) : null}
 
           {/* 3. Compensation & Pricing Terms */}
           <section className="space-y-4">
@@ -602,7 +600,7 @@ export function CampaignApplyForm({ campaign }: { campaign: Campaign }) {
                 <div className="rounded-xl bg-[#FFF4EC] border border-[#F2D5C2] p-3.5 flex items-start gap-2.5 text-xs text-[#433A34]">
                   <Info className="h-4 w-4 text-[#D94524] shrink-0 mt-0.5" />
                   <p className="font-semibold">
-                    Compensation will be determined based on the creator&apos;s social media audience and profile. The campaign owner will review your follower/subscriber counts directly.
+                    Compensation will be determined based on the creator&apos;s social media profile and reach. The campaign owner will review your profile details directly.
                   </p>
                 </div>
               )}
@@ -616,13 +614,13 @@ export function CampaignApplyForm({ campaign }: { campaign: Campaign }) {
           </section>
 
           {/* 4. Dynamic Owner-Configured Campaign Requirements */}
-          {requirements.length > 0 ? (
+          {customRequirementsToRender.length > 0 ? (
             <section className="space-y-4">
               <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#D94524]">
                 4. Campaign-Specific Requirements
               </h2>
               <div className="space-y-4">
-                {requirements.map((req) => renderRequirementControl(req))}
+                {customRequirementsToRender.map((req) => renderRequirementControl(req))}
               </div>
             </section>
           ) : null}

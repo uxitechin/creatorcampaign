@@ -66,7 +66,7 @@ export default async function OwnerCampaignDetailPage({
           </div>
         ) : null}
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+        <div className={`grid grid-cols-1 ${campaign.requiredTimings ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4 text-xs`}>
           <div className="clay-card p-4 space-y-1">
             <span className="inline-flex items-center gap-1.5 text-[#665951] font-semibold"><MapPin className="h-3.5 w-3.5 text-[#FF6B4A]" /> Location</span>
             <div className="font-extrabold text-[#1F1A17]">{campaign.location}</div>
@@ -75,10 +75,12 @@ export default async function OwnerCampaignDetailPage({
             <span className="inline-flex items-center gap-1.5 text-[#665951] font-semibold"><Calendar className="h-3.5 w-3.5 text-[#D97706]" /> Timeline</span>
             <div className="font-extrabold text-[#1F1A17]">Start {formatShortDate(campaign.startDate)} · Due {formatShortDate(campaign.applicationDeadline)}</div>
           </div>
-          <div className="clay-card p-4 space-y-1">
-            <span className="inline-flex items-center gap-1.5 text-[#665951] font-semibold"><Clock className="h-3.5 w-3.5 text-[#0F9D6E]" /> Timings</span>
-            <div className="font-extrabold text-[#1F1A17]">{campaign.requiredTimings}</div>
-          </div>
+          {campaign.requiredTimings ? (
+            <div className="clay-card p-4 space-y-1">
+              <span className="inline-flex items-center gap-1.5 text-[#665951] font-semibold"><Clock className="h-3.5 w-3.5 text-[#0F9D6E]" /> Timings</span>
+              <div className="font-extrabold text-[#1F1A17]">{campaign.requiredTimings}</div>
+            </div>
+          ) : null}
         </div>
 
         {campaign.requirements && campaign.requirements.length > 0 ? (

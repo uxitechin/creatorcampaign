@@ -234,6 +234,16 @@ export function validateDynamicRequirementAnswers(
   };
 }
 
+export function isInstagramUrlRequirement(req: { title?: string; inputType?: string }): boolean {
+  const title = String(req.title ?? '').trim();
+  const inputType = String(req.inputType ?? '').toUpperCase();
+  if (!title) return false;
+  if (inputType === 'URL') {
+    return /\b(instagram|insta|ig)\b/i.test(title);
+  }
+  return /\b(instagram|insta|ig)\b.*\b(url|link|profile|handle)\b/i.test(title);
+}
+
 export const influencerApplicationSchema = z
   .object({
     campaignId: z.string().min(1, 'Campaign ID is required'),
@@ -267,9 +277,9 @@ export const influencerApplicationSchema = z
       .refine((val) => /^https?:\/\/.+/i.test(val), {
         message: 'Enter a valid Instagram URL starting with http:// or https://',
       }),
-    instagramFollowers: z.number().int().min(0, 'Followers cannot be negative'),
+    instagramFollowers: z.number().int().min(0, 'Followers cannot be negative').optional().default(0),
     youtubeUrl: optionalUrlSchema.optional().default(''),
-    youtubeSubscribers: z.number().int().min(0, 'Subscribers cannot be negative').default(0),
+    youtubeSubscribers: z.number().int().min(0, 'Subscribers cannot be negative').optional().default(0),
     otherSocialLinks: z.string().trim().max(500).optional().default(''),
     expectedCharges: z.number().min(0).nullable().optional(),
     budgetAccepted: z.boolean().default(false),
@@ -281,17 +291,6 @@ export const influencerApplicationSchema = z
   .superRefine((data, ctx) => {
     if (
       data.budgetMode === 'PROFILE_BASED' &&
-      (data.platform === 'INSTAGRAM' || data.platform === 'BOTH') &&
-      (!Number.isFinite(data.instagramFollowers) || data.instagramFollowers <= 0)
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['instagramFollowers'],
-        message: 'Enter your Instagram follower count for profile-based compensation review.',
-      });
-    }
-    if (
-      data.budgetMode === 'PROFILE_BASED' &&
       (data.platform === 'YOUTUBE' || data.platform === 'BOTH')
     ) {
       if (!data.youtubeUrl || !/^https?:\/\/.+/i.test(data.youtubeUrl)) {
@@ -299,13 +298,6 @@ export const influencerApplicationSchema = z
           code: z.ZodIssueCode.custom,
           path: ['youtubeUrl'],
           message: 'Enter your YouTube Channel URL for this campaign.',
-        });
-      }
-      if (!Number.isFinite(data.youtubeSubscribers) || data.youtubeSubscribers <= 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['youtubeSubscribers'],
-          message: 'Enter your YouTube subscriber count for profile-based compensation review.',
         });
       }
     }
@@ -344,7 +336,7 @@ export const createCampaignSchema = z
     requiredInfluencerCount: z.number().int().min(1, 'At least 1 influencer slot is required'),
     startDate: z.string().min(1, 'Start date is required'),
     applicationDeadline: z.string().min(1, 'Application deadline is required'),
-    requiredTimings: z.string().trim().min(2, 'Required timings are required'),
+    requiredTimings: z.string().trim().optional().default(''),
     specialInstructions: z.string().trim().optional().default(''),
     additionalInformation: z.string().trim().optional().default(''),
     requirements: z.array(campaignRequirementSchema).max(30).optional().default([]),

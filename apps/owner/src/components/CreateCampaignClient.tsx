@@ -62,7 +62,7 @@ export function CreateCampaignClient({
       requiredInfluencerCount: 5,
       startDate: defaultStartDate,
       applicationDeadline: defaultDeadline,
-      requiredTimings: 'Evenings 5:00 PM - 8:00 PM IST',
+      requiredTimings: '',
       specialInstructions: '',
       additionalInformation: '',
       requirements: [],
@@ -411,14 +411,14 @@ export function CreateCampaignClient({
                     Compensation will be determined based on the creator&apos;s social media audience and profile.
                   </p>
                   <p className="mt-1 text-[11px] text-[#665951]">
-                    Creators applying will be required to share their audience follower/subscriber counts for your selected platforms so you can evaluate and decide compensation independently.
+                    Creators applying will share their social media profiles and custom requirement details so you can evaluate and decide compensation independently.
                   </p>
                 </div>
               </div>
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-bold text-[#433A34] mb-1.5">
                 Campaign Start Date *
@@ -437,43 +437,6 @@ export function CreateCampaignClient({
               <input
                 type="date"
                 {...register('applicationDeadline')}
-                className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-[#433A34] mb-1.5">
-                Required Timings *
-              </label>
-              <input
-                type="text"
-                {...register('requiredTimings')}
-                className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-[#433A34] mb-1.5">
-                Special Instructions
-              </label>
-              <textarea
-                rows={3}
-                {...register('specialInstructions')}
-                placeholder="Shot framing, hashtags, dos & don'ts..."
-                className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-[#433A34] mb-1.5">
-                Additional Information
-              </label>
-              <textarea
-                rows={3}
-                {...register('additionalInformation')}
-                placeholder="Product shipping, on-site perks, or review notes..."
                 className="clay-input w-full px-4 py-2.5 text-sm sm:text-xs font-semibold"
               />
             </div>

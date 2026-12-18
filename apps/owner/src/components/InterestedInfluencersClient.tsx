@@ -47,6 +47,86 @@ function formatCustomAnswerValue(value: unknown, inputType?: string): string {
   return str;
 }
 
+function ApplicationDecisionButtons({
+  app,
+  disabled,
+  size = 'sm',
+  onDecision,
+}: {
+  app: InfluencerApplication;
+  disabled: boolean;
+  size?: 'sm' | 'md';
+  onDecision: (action: 'ACCEPTED' | 'REJECTED', app: InfluencerApplication) => void;
+}) {
+  if (app.status === 'ACCEPTED') {
+    return (
+      <span
+        className={`inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#E5F9F1] border border-[#A7F3D0] font-extrabold text-[#0A7D53] ${
+          size === 'md' ? 'px-4 py-2.5 text-xs' : 'px-3 py-1.5 text-[11px]'
+        }`}
+      >
+        <CheckCircle2 className="h-3.5 w-3.5" /> Accepted
+      </span>
+    );
+  }
+
+  if (app.status === 'REJECTED') {
+    return (
+      <span
+        className={`inline-flex items-center justify-center gap-1.5 rounded-xl bg-rose-50 border border-rose-200 font-extrabold text-rose-700 ${
+          size === 'md' ? 'px-4 py-2.5 text-xs' : 'px-3 py-1.5 text-[11px]'
+        }`}
+      >
+        <XCircle className="h-3.5 w-3.5" /> Rejected
+      </span>
+    );
+  }
+
+  if (size === 'md') {
+    return (
+      <>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onDecision('REJECTED', app)}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-rose-50 border border-rose-200 px-4 py-2.5 text-xs font-extrabold text-rose-700 disabled:opacity-50"
+        >
+          <XCircle className="h-4 w-4" /> Reject
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onDecision('ACCEPTED', app)}
+          className="clay-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-bold disabled:opacity-50"
+        >
+          <CheckCircle2 className="h-4 w-4" /> Accept Influencer
+        </button>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => onDecision('ACCEPTED', app)}
+        className="rounded-xl bg-[#E5F9F1] border border-[#A7F3D0] px-2.5 py-1.5 text-[11px] font-extrabold text-[#0A7D53] hover:bg-[#D1FAE5] disabled:opacity-50"
+      >
+        Accept
+      </button>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => onDecision('REJECTED', app)}
+        className="rounded-xl bg-rose-50 border border-rose-200 px-2.5 py-1.5 text-[11px] font-extrabold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+      >
+        Reject
+      </button>
+    </>
+  );
+}
+
 export function InterestedInfluencersClient({
   initialApplications,
 }: {
@@ -167,7 +247,7 @@ export function InterestedInfluencersClient({
                   </div>
                 ) : null}
 
-                <div className="flex flex-wrap gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
                     type="button"
                     onClick={() => setSelectedApp(app)}
@@ -175,22 +255,12 @@ export function InterestedInfluencersClient({
                   >
                     <Eye className="h-3.5 w-3.5" /> Details
                   </button>
-                  <button
-                    type="button"
+                  <ApplicationDecisionButtons
+                    app={app}
                     disabled={submittingId === app.id}
-                    onClick={() => handleDecision('ACCEPTED', app)}
-                    className="flex-1 rounded-xl bg-[#E5F9F1] border border-[#A7F3D0] py-2.5 text-xs font-extrabold text-[#0A7D53] disabled:opacity-50"
-                  >
-                    Accept
-                  </button>
-                  <button
-                    type="button"
-                    disabled={submittingId === app.id}
-                    onClick={() => handleDecision('REJECTED', app)}
-                    className="flex-1 rounded-xl bg-rose-50 border border-rose-200 py-2.5 text-xs font-extrabold text-rose-700 disabled:opacity-50"
-                  >
-                    Reject
-                  </button>
+                    size="md"
+                    onDecision={handleDecision}
+                  />
                 </div>
               </div>
             ))}
@@ -278,22 +348,12 @@ export function InterestedInfluencersClient({
                           >
                             <Eye className="h-3.5 w-3.5" /> View Details
                           </button>
-                          <button
-                            type="button"
+                          <ApplicationDecisionButtons
+                            app={app}
                             disabled={submittingId === app.id}
-                            onClick={() => handleDecision('ACCEPTED', app)}
-                            className="rounded-xl bg-[#E5F9F1] border border-[#A7F3D0] px-2.5 py-1.5 text-[11px] font-extrabold text-[#0A7D53] hover:bg-[#D1FAE5] disabled:opacity-50"
-                          >
-                            Accept
-                          </button>
-                          <button
-                            type="button"
-                            disabled={submittingId === app.id}
-                            onClick={() => handleDecision('REJECTED', app)}
-                            className="rounded-xl bg-rose-50 border border-rose-200 px-2.5 py-1.5 text-[11px] font-extrabold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-                          >
-                            Reject
-                          </button>
+                            size="sm"
+                            onDecision={handleDecision}
+                          />
                         </div>
                       </td>
                     </tr>
@@ -421,22 +481,12 @@ export function InterestedInfluencersClient({
             ) : null}
 
             <div className="flex flex-wrap justify-end gap-2 pt-2">
-              <button
-                type="button"
+              <ApplicationDecisionButtons
+                app={selectedApp}
                 disabled={submittingId === selectedApp.id}
-                onClick={() => handleDecision('REJECTED', selectedApp)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-50 border border-rose-200 px-4 py-2.5 text-xs font-extrabold text-rose-700 disabled:opacity-50"
-              >
-                <XCircle className="h-4 w-4" /> Reject
-              </button>
-              <button
-                type="button"
-                disabled={submittingId === selectedApp.id}
-                onClick={() => handleDecision('ACCEPTED', selectedApp)}
-                className="clay-btn-primary inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-bold disabled:opacity-50"
-              >
-                <CheckCircle2 className="h-4 w-4" /> Accept Influencer
-              </button>
+                size="md"
+                onDecision={handleDecision}
+              />
             </div>
           </div>
         </div>

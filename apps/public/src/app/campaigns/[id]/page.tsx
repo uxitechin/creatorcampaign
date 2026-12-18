@@ -128,24 +128,32 @@ export default async function CampaignDetailsPage({
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="clay-inset p-5 space-y-2">
-            <div className="flex items-center gap-2 text-xs font-extrabold text-[#1F1A17]">
-              <Clock className="h-4 w-4 text-[#FF6B4A]" /> Required Timings &amp; Schedule
-            </div>
-            <p className="text-xs text-[#544942]">{campaign.requiredTimings}</p>
-          </div>
+        {(campaign.requiredTimings || campaign.specialInstructions || campaign.additionalInformation) ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {campaign.requiredTimings ? (
+              <div className="clay-inset p-5 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-extrabold text-[#1F1A17]">
+                  <Clock className="h-4 w-4 text-[#FF6B4A]" /> Required Timings &amp; Schedule
+                </div>
+                <p className="text-xs text-[#544942]">{campaign.requiredTimings}</p>
+              </div>
+            ) : null}
 
-          <div className="clay-inset p-5 space-y-2">
-            <div className="flex items-center gap-2 text-xs font-extrabold text-[#1F1A17]">
-              <Info className="h-4 w-4 text-[#D95B26]" /> Special Instructions
-            </div>
-            <p className="text-xs text-[#544942]">{campaign.specialInstructions}</p>
-            {campaign.additionalInformation ? (
-              <p className="text-[11px] text-[#665951]">Note: {campaign.additionalInformation}</p>
+            {(campaign.specialInstructions || campaign.additionalInformation) ? (
+              <div className="clay-inset p-5 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-extrabold text-[#1F1A17]">
+                  <Info className="h-4 w-4 text-[#D95B26]" /> Special Instructions
+                </div>
+                {campaign.specialInstructions ? (
+                  <p className="text-xs text-[#544942]">{campaign.specialInstructions}</p>
+                ) : null}
+                {campaign.additionalInformation ? (
+                  <p className="text-[11px] text-[#665951]">Note: {campaign.additionalInformation}</p>
+                ) : null}
+              </div>
             ) : null}
           </div>
-        </div>
+        ) : null}
 
         {campaign.requirements && campaign.requirements.length > 0 ? (
           <div className="clay-inset p-5 space-y-2.5">

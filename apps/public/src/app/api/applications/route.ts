@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import {
   influencerApplicationSchema,
+  isInstagramUrlRequirement,
   validateDynamicRequirementAnswers,
   type DynamicRequirementSpec,
 } from '@promo/validations';
@@ -151,7 +152,18 @@ export async function POST(request: NextRequest) {
       isRequired: r.isRequired,
     }));
 
-    const dynamicResult = validateDynamicRequirementAnswers(specs, v.customAnswers ?? {});
+    // Keep single Instagram URL input seamlessly synced with any Owner-configured Instagram URL requirement
+    const syncedCustomAnswers: Record<string, unknown> = { ...(v.customAnswers ?? {}) };
+    for (const spec of specs) {
+      if (isInstagramUrlRequirement(spec)) {
+        const existing = String(syncedCustomAnswers[spec.id] ?? '').trim();
+        if (!existing && v.instagramUrl) {
+          syncedCustomAnswers[spec.id] = v.instagramUrl;
+        }
+      }
+    }
+
+    const dynamicResult = validateDynamicRequirementAnswers(specs, syncedCustomAnswers);
     if (!dynamicResult.valid) {
       const firstErr = Object.values(dynamicResult.errorsById)[0];
       return NextResponse.json(
