@@ -39,7 +39,7 @@ export function UxitechAttribution({
         className
       )}
     >
-      <span>Prepared by</span>
+      <span>Developed By</span>
       <a
         href="https://www.uxitech.in/"
         target="_blank"
